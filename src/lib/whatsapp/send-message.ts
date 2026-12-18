@@ -22,6 +22,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
+  MetaApiError,
   sendTextMessage,
   sendTemplateMessage,
   sendMediaMessage,
@@ -442,8 +443,15 @@ export async function sendMessageToConversation(
 
     if (lastError) throw lastError;
   } catch (err) {
-    const message =
+    const baseMessage =
       err instanceof Error ? err.message : 'Unknown Meta API error';
+    const cause =
+      err instanceof Error && err.cause instanceof Error
+        ? err.cause.message
+        : null;
+    const detail =
+      err instanceof MetaApiError && err.details ? err.details : cause;
+    const message = detail ? `${baseMessage} (${detail})` : baseMessage;
     console.error('[send-message] Meta send failed for all variants:', message);
     throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
   }

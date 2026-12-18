@@ -1006,6 +1006,42 @@ function KeywordMatchConfig({
   )
 }
 
+function formatReplyIds(ids: string[]): string {
+  return ids
+    .map((id) =>
+      id.includes(",") || id.includes('"')
+        ? `"${id.replace(/"/g, '""')}"`
+        : id,
+    )
+    .join(", ")
+}
+
+function parseReplyIds(raw: string): string[] {
+  const out: string[] = []
+  let current = ""
+  let inQuotes = false
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === '"') {
+      if (inQuotes && raw[i + 1] === '"') {
+        current += '"'
+        i++
+      } else {
+        inQuotes = !inQuotes
+      }
+    } else if (ch === "," && !inQuotes) {
+      const trimmed = current.trim()
+      if (trimmed) out.push(trimmed)
+      current = ""
+    } else {
+      current += ch
+    }
+  }
+  const trimmed = current.trim()
+  if (trimmed) out.push(trimmed)
+  return out
+}
+
 function InteractiveReplyConfig({
   config,
   onChange,
@@ -1018,14 +1054,11 @@ function InteractiveReplyConfig({
   const ids = (config?.reply_ids as string[] | undefined) ?? []
   // Same local-draft-then-commit pattern as KeywordMatchConfig so
   // commas + spaces survive keystrokes.
-  const [draft, setDraft] = useState(ids.join(", "))
+  const [draft, setDraft] = useState(() => formatReplyIds(ids))
 
   function commit() {
-    const parsed = draft
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-    setDraft(parsed.join(", "))
+    const parsed = parseReplyIds(draft)
+    setDraft(formatReplyIds(parsed))
     onChange({ ...config, reply_ids: parsed })
   }
 
