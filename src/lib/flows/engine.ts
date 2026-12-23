@@ -37,6 +37,7 @@ import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
   engineSendMedia,
+  engineSendTemplate,
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
@@ -52,13 +53,15 @@ import {
   type FlowRow,
   type FlowRunRow,
   type ParsedInbound,
+  type InteractiveReplyTriggerConfig,
+  type KeywordTriggerConfig,
   type SendButtonsNodeConfig,
   type SendListNodeConfig,
   type SendMediaNodeConfig,
   type SendMessageNodeConfig,
+  type SendTemplateNodeConfig,
   type SetTagNodeConfig,
   type StartNodeConfig,
-  type KeywordTriggerConfig,
   AUTO_ADVANCING_NODE_TYPES,
   MAX_NODES_PER_ADVANCE,
 } from "./types";
@@ -382,6 +385,17 @@ async function findEntryFlow(
       if (candidates.some((text) => matchesKeywordTrigger(text, cfg))) {
         return flow;
       }
+    } else if (flow.trigger_type === "interactive_reply") {
+      const cfg = flow.trigger_config as InteractiveReplyTriggerConfig;
+      const replyId =
+        message.kind === "interactive_reply" ? message.reply_id : undefined;
+      if (
+        replyId &&
+        Array.isArray(cfg?.reply_ids) &&
+        cfg.reply_ids.includes(replyId)
+      ) {
+        return flow;
+      }
     } else if (flow.trigger_type === "first_inbound_message" && isFirstInbound) {
       // Also reachable by a tap now: a broadcast template with a
       // quick-reply button can genuinely be what prompts a contact's
@@ -534,7 +548,10 @@ async function evaluateConditionNode(
   cfg: ConditionNodeConfig,
 ): Promise<boolean> {
   let subjectValue: string | undefined;
-  if (cfg.subject === "var") {
+  if (cfg.subject === "message_content") {
+    const v = run.vars._last_inbound_text;
+    subjectValue = typeof v === "string" && v.length > 0 ? v : undefined;
+  } else if (cfg.subject === "var") {
     const v = run.vars[cfg.subject_key];
     subjectValue = typeof v === "string" ? v : v === undefined ? undefined : String(v);
   } else if (cfg.subject === "tag") {
@@ -633,10 +650,7 @@ async function advanceFromNodeKey(
   let currentKey: string | null = startNodeKey;
   for (let safety = 0; safety < MAX_NODES_PER_ADVANCE; safety += 1) {
     if (!currentKey) {
-      await logEvent(db, run.id, "error", null, {
-        reason: "next_node_key was null mid-advance",
-      });
-      await endRun(db, run.id, "failed", "missing_next_node");
+      await endRun(db, run.id, "completed", "completed");
       return { outcome: "completed" };
     }
     const node: FlowNodeRow | null = nodes.get(currentKey) ?? null;
@@ -706,6 +720,48 @@ async function advanceFromNodeKey(
           detail: err instanceof Error ? err.message : String(err),
         });
         await endRun(db, run.id, "failed", "send_media_failed");
+        return { outcome: "completed" };
+      }
+      currentKey = cfg.next_node_key;
+      continue;
+    }
+    if (node.node_type === "send_template") {
+      const cfg = node.config as unknown as SendTemplateNodeConfig;
+      const params = cfg.variables
+        ? Object.keys(cfg.variables)
+            .sort((a, b) => {
+              const na = Number(a);
+              const nb = Number(b);
+              const aNum = Number.isFinite(na);
+              const bNum = Number.isFinite(nb);
+              if (aNum && bNum) return na - nb;
+              if (aNum) return -1;
+              if (bNum) return 1;
+              return a.localeCompare(b);
+            })
+            .map((k) => interpolateVars(String(cfg.variables![k]), run.vars))
+        : [];
+      try {
+        const { whatsapp_message_id } = await engineSendTemplate({
+          accountId: run.account_id,
+          userId: run.user_id,
+          conversationId: run.conversation_id!,
+          contactId: run.contact_id!,
+          templateName: cfg.template_name,
+          language: cfg.language,
+          params,
+        });
+        await logEvent(db, run.id, "message_sent", node.node_key, {
+          node_type: "send_template",
+          template_name: cfg.template_name,
+          whatsapp_message_id,
+        });
+      } catch (err) {
+        await logEvent(db, run.id, "error", node.node_key, {
+          reason: "send_template_failed",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+        await endRun(db, run.id, "failed", "send_template_failed");
         return { outcome: "completed" };
       }
       currentKey = cfg.next_node_key;
@@ -1261,6 +1317,10 @@ async function startNewRun(
   // INSERT — partial unique index `idx_one_active_run_per_contact`
   // catches concurrent inserts with 23505. We catch and return as
   // consumed:true (the parallel webhook handles it).
+  const inboundText =
+    input.message.kind === "text"
+      ? input.message.text
+      : input.message.reply_title ?? input.message.reply_id ?? "";
   const { data: inserted, error: insErr } = await db
     .from("flow_runs")
     .insert({
@@ -1277,6 +1337,7 @@ async function startNewRun(
       conversation_id: input.conversationId,
       status: "active",
       current_node_key: flow.entry_node_id,
+      vars: inboundText ? { _last_inbound_text: inboundText } : {},
     })
     .select("*")
     .maybeSingle();

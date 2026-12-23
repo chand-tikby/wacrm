@@ -81,6 +81,13 @@ export interface SendListNodeConfig {
  * the builder forms, engine cases, and add-menu entries for no
  * meaningful behavioural difference.
  */
+export interface SendTemplateNodeConfig {
+  template_name: string;
+  language?: string;
+  variables?: Record<string, string>;
+  next_node_key: string;
+}
+
 export interface SendMediaNodeConfig {
   media_type: "image" | "video" | "document";
   /** Uploaded via the builder's file picker. */
@@ -142,7 +149,7 @@ export type ConditionOperator =
   | "present"
   | "absent";
 
-export type ConditionSubject = "var" | "tag" | "contact_field";
+export type ConditionSubject = "var" | "tag" | "contact_field" | "message_content";
 
 /**
  * Routes the run based on a predicate over the contact's tags,
@@ -190,6 +197,7 @@ export type FlowNodeConfig =
   | { node_type: "send_buttons"; config: SendButtonsNodeConfig }
   | { node_type: "send_list"; config: SendListNodeConfig }
   | { node_type: "send_media"; config: SendMediaNodeConfig }
+  | { node_type: "send_template"; config: SendTemplateNodeConfig }
   | { node_type: "collect_input"; config: CollectInputNodeConfig }
   | { node_type: "condition"; config: ConditionNodeConfig }
   | { node_type: "set_tag"; config: SetTagNodeConfig }
@@ -214,9 +222,14 @@ export interface KeywordTriggerConfig {
 // the no-empty-object-type lint rule.
 export type FirstInboundTriggerConfig = Record<string, never>;
 
+export interface InteractiveReplyTriggerConfig {
+  reply_ids: string[];
+}
+
 export type FlowTriggerConfig =
   | { trigger_type: "keyword"; config: KeywordTriggerConfig }
   | { trigger_type: "first_inbound_message"; config: FirstInboundTriggerConfig }
+  | { trigger_type: "interactive_reply"; config: InteractiveReplyTriggerConfig }
   | { trigger_type: "manual"; config: Record<string, never> };
 
 // ============================================================
@@ -234,8 +247,12 @@ export interface FlowRow {
   name: string;
   description: string | null;
   status: "draft" | "active" | "archived";
-  trigger_type: "keyword" | "first_inbound_message" | "manual";
-  trigger_config: KeywordTriggerConfig | FirstInboundTriggerConfig | Record<string, unknown>;
+  trigger_type: "keyword" | "first_inbound_message" | "interactive_reply" | "manual";
+  trigger_config:
+    | KeywordTriggerConfig
+    | FirstInboundTriggerConfig
+    | InteractiveReplyTriggerConfig
+    | Record<string, unknown>;
   entry_node_id: string | null;
   fallback_policy: FlowFallbackPolicy;
   execution_count: number;
@@ -378,6 +395,7 @@ export const AUTO_ADVANCING_NODE_TYPES: ReadonlySet<string> = new Set([
   "start",
   "send_message",
   "send_media",
+  "send_template",
   "condition",
   "set_tag",
 ]);

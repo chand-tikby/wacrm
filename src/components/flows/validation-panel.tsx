@@ -17,7 +17,8 @@
  * concept). User can switch to List to address them.
  */
 
-import { CircleAlert, CircleCheck } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, CircleAlert, CircleCheck } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import type { ValidationIssue } from "@/lib/flows/validate";
@@ -26,8 +27,15 @@ import { useFlowEditor } from "./flow-editor-state";
 export function ValidationPanel() {
   const { issues, requestFlash } = useFlowEditor();
   const t = useTranslations("Flows.validation");
+  const [expanded, setExpanded] = useState(false);
 
-  if (issues.length === 0) {
+  // Don't clutter the editor with "unreachable from entry" warnings while
+  // cards are unlinked on the canvas.
+  const visibleIssues = issues.filter(
+    (i) => !(i.severity === "warning" && /unreachable/i.test(i.message)),
+  );
+
+  if (visibleIssues.length === 0) {
     // Slate-950 base + emerald accents so the panel stays readable when
     // sticky-positioned over scrolled-behind node cards (a translucent
     // bg-emerald-500/10 would bleed through ugly).
@@ -38,8 +46,8 @@ export function ValidationPanel() {
       </div>
     );
   }
-  const errors = issues.filter((i) => i.severity === "error");
-  const warnings = issues.filter((i) => i.severity === "warning");
+  const errors = visibleIssues.filter((i) => i.severity === "error");
+  const warnings = visibleIssues.filter((i) => i.severity === "warning");
   return (
     <div
       className={cn(
@@ -47,19 +55,33 @@ export function ValidationPanel() {
         errors.length > 0 ? "border-red-500/40" : "border-amber-500/40",
       )}
     >
-      <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-        {errors.length > 0 ? (
-          <CircleAlert className="h-4 w-4 text-red-400" />
-        ) : (
-          <CircleAlert className="h-4 w-4 text-amber-400" />
-        )}
-        {t("summary", { errorCount: errors.length, warningCount: warnings.length })}
-      </div>
-      <div className="flex flex-col gap-1">
-        {issues.map((i, ix) => (
-          <IssueLine key={ix} issue={i} onJump={requestFlash} t={t} />
-        ))}
-      </div>
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 text-left text-xs text-muted-foreground"
+      >
+        <span className="flex items-center gap-2">
+          {errors.length > 0 ? (
+            <CircleAlert className="h-4 w-4 text-red-400" />
+          ) : (
+            <CircleAlert className="h-4 w-4 text-amber-400" />
+          )}
+          {t("summary", { errorCount: errors.length, warningCount: warnings.length })}
+        </span>
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 shrink-0 transition-transform",
+            expanded && "rotate-180",
+          )}
+        />
+      </button>
+      {expanded && (
+        <div className="mt-2 flex max-h-48 flex-col gap-1 overflow-y-auto">
+          {visibleIssues.map((i, ix) => (
+            <IssueLine key={ix} issue={i} onJump={requestFlash} t={t} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

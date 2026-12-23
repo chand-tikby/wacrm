@@ -2,12 +2,18 @@ import {
   sendInteractiveButtons,
   sendInteractiveList,
   sendMediaMessage,
+  sendTemplateMessage,
   sendTextMessage,
   type InteractiveButton,
   type InteractiveListSection,
   type MediaKind,
   type MetaSendResult,
 } from '@/lib/whatsapp/meta-api'
+import {
+  renderTemplateBody,
+  resolveTemplateRow,
+  templateHeaderMediaUrl,
+} from '@/lib/whatsapp/template-body'
 import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
@@ -190,6 +196,63 @@ export async function engineSendMedia(
         lastMessageText: preview,
       }
     },
+  )
+}
+
+interface SendTemplateEngineArgs {
+  accountId: string
+  userId: string
+  conversationId: string
+  contactId: string
+  templateName: string
+  language?: string
+  params?: string[]
+}
+
+/**
+ * Send an approved WhatsApp template from the Flows engine.
+ */
+export async function engineSendTemplate(
+  args: SendTemplateEngineArgs,
+): Promise<{ whatsapp_message_id: string }> {
+  const db = supabaseAdmin()
+  const resolved = await resolveTemplateRow(
+    db,
+    args.accountId,
+    args.templateName,
+    args.language,
+  )
+  const templateRow = resolved.row
+  const sendLanguage = resolved.language
+  const renderedBody = templateRow
+    ? renderTemplateBody(templateRow.body_text, args.params ?? [])
+    : `[Template: ${args.templateName}]`
+  const headerMedia = templateRow ? templateHeaderMediaUrl(templateRow) : null
+
+  return engineSendBase(
+    args,
+    ({ phoneNumberId, accessToken }, phone) =>
+      sendTemplateMessage({
+        phoneNumberId,
+        accessToken,
+        to: phone,
+        accountId: args.accountId,
+        templateName: args.templateName,
+        language: sendLanguage,
+        template: templateRow ?? undefined,
+        params: args.params ?? [],
+      }),
+    (waMessageId) => ({
+      row: {
+        content_type: 'template',
+        content_text: renderedBody,
+        media_url: headerMedia ?? null,
+        template_name: args.templateName,
+        message_id: waMessageId,
+        status: 'sent',
+      },
+      lastMessageText: renderedBody,
+    }),
   )
 }
 

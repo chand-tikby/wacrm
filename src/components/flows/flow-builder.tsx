@@ -301,6 +301,9 @@ function TriggerPanel({
               <SelectItem value="first_inbound_message">
                 {t('triggerFirstInboundTitle')}
               </SelectItem>
+              <SelectItem value="interactive_reply">
+                Button / List Reply
+              </SelectItem>
               <SelectItem value="manual">
                 {t('triggerManualTitle')}
               </SelectItem>
@@ -325,6 +328,26 @@ function TriggerPanel({
                 }))
               }
               t={t}
+            />
+          </div>
+        )}
+        {state.trigger_type === 'interactive_reply' && (
+          <div>
+            <label className="text-muted-foreground mb-1 block text-xs">
+              Reply IDs (comma-separated; use quotes for values with commas)
+            </label>
+            <ReplyIdsInput
+              replyIds={
+                Array.isArray(state.trigger_config.reply_ids)
+                  ? (state.trigger_config.reply_ids as string[])
+                  : []
+              }
+              onChange={(reply_ids) =>
+                setState((s) => ({
+                  ...s,
+                  trigger_config: { ...s.trigger_config, reply_ids },
+                }))
+              }
             />
           </div>
         )}
@@ -579,6 +602,69 @@ function NodeConfigWithAdvanced({
 // Add-node menu
 // ============================================================
 
+function ReplyIdsInput({
+  replyIds,
+  onChange,
+}: {
+  replyIds: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const format = (ids: string[]) =>
+    ids
+      .map((id) =>
+        id.includes(",") || id.includes('"')
+          ? `"${id.replace(/"/g, '""')}"`
+          : id,
+      )
+      .join(", ");
+  const parse = (raw: string): string[] => {
+    const out: string[] = [];
+    let current = "";
+    let inQuotes = false;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === '"') {
+        if (inQuotes && raw[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === "," && !inQuotes) {
+        const trimmed = current.trim();
+        if (trimmed) out.push(trimmed);
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    const trimmed = current.trim();
+    if (trimmed) out.push(trimmed);
+    return out;
+  };
+  const [draft, setDraft] = useState(() => format(replyIds));
+  const commit = () => {
+    const parsed = parse(draft);
+    setDraft(format(parsed));
+    onChange(parsed);
+  };
+  return (
+    <Input
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit();
+        }
+      }}
+      placeholder='e.g. Know More, View Courses, "Yes, I&#39;m Interested"'
+      className="bg-muted font-mono text-xs"
+    />
+  );
+}
+
 function AddNodeButton({ onAdd, t }: { onAdd: (type: NodeType) => void; t: ReturnType<typeof useTranslations> }) {
   const types: NodeType[] = [
     'start',
@@ -586,6 +672,7 @@ function AddNodeButton({ onAdd, t }: { onAdd: (type: NodeType) => void; t: Retur
     'send_list',
     'send_message',
     'send_media',
+    'send_template',
     'collect_input',
     'condition',
     'set_tag',

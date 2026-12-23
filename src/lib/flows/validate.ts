@@ -41,7 +41,7 @@ export interface ValidationIssue {
 
 interface FlowInput {
   name: string;
-  trigger_type: "keyword" | "first_inbound_message" | "manual";
+  trigger_type: "keyword" | "first_inbound_message" | "interactive_reply" | "manual";
   trigger_config: Record<string, unknown>;
   entry_node_id: string | null;
 }
@@ -283,6 +283,18 @@ function validateTrigger(
         });
       }
     }
+  } else if (trigger_type === "interactive_reply") {
+    const replyIds = Array.isArray(trigger_config.reply_ids)
+      ? (trigger_config.reply_ids as unknown[])
+      : null;
+    if (!replyIds || replyIds.length === 0) {
+      issues.push({
+        severity: "error",
+        scope: "trigger",
+        field: "trigger_config.reply_ids",
+        message: "At least one reply ID is required",
+      });
+    }
   }
   // first_inbound_message / manual have no config; nothing to validate.
 
@@ -333,15 +345,33 @@ function validateNode(
           message: t("sendMessageNeedsText"),
         });
       }
-      if (!cfg.next_node_key) {
+      if (cfg.next_node_key && !knownKeys.has(cfg.next_node_key)) {
         issues.push({
           severity: "error",
           scope: "node",
           node_key: node.node_key,
           field: "next_node_key",
-          message: t("sendMessageNeedsNext"),
+          message: t("sendMessageMissingNext", { key: cfg.next_node_key }),
         });
-      } else if (!knownKeys.has(cfg.next_node_key)) {
+      }
+      break;
+    }
+
+    case "send_template": {
+      const cfg = node.config as {
+        template_name?: string;
+        next_node_key?: string;
+      };
+      if (!cfg.template_name?.trim()) {
+        issues.push({
+          severity: "error",
+          scope: "node",
+          node_key: node.node_key,
+          field: "template_name",
+          message: "Template name is required",
+        });
+      }
+      if (cfg.next_node_key && !knownKeys.has(cfg.next_node_key)) {
         issues.push({
           severity: "error",
           scope: "node",
@@ -392,15 +422,7 @@ function validateNode(
           message: t("captionTooLong", { max: INTERACTIVE_LIMITS.bodyMaxLength }),
         });
       }
-      if (!cfg.next_node_key) {
-        issues.push({
-          severity: "error",
-          scope: "node",
-          node_key: node.node_key,
-          field: "next_node_key",
-          message: t("sendMediaNeedsNext"),
-        });
-      } else if (!knownKeys.has(cfg.next_node_key)) {
+      if (cfg.next_node_key && !knownKeys.has(cfg.next_node_key)) {
         issues.push({
           severity: "error",
           scope: "node",
@@ -706,14 +728,17 @@ function validateNode(
 
     case "condition": {
       const cfg = node.config as {
-        subject?: "var" | "tag" | "contact_field";
+        subject?: "var" | "tag" | "contact_field" | "message_content";
         subject_key?: string;
         operator?: "equals" | "contains" | "present" | "absent";
         value?: string;
         true_next?: string;
         false_next?: string;
       };
-      if (!cfg.subject || !["var", "tag", "contact_field"].includes(cfg.subject)) {
+      if (
+        !cfg.subject ||
+        !["var", "tag", "contact_field", "message_content"].includes(cfg.subject)
+      ) {
         issues.push({
           severity: "error",
           scope: "node",
@@ -722,7 +747,7 @@ function validateNode(
           message: t("conditionNeedsSubject"),
         });
       }
-      if (!cfg.subject_key?.trim()) {
+      if (cfg.subject !== "message_content" && !cfg.subject_key?.trim()) {
         issues.push({
           severity: "error",
           scope: "node",
@@ -872,6 +897,7 @@ function outgoingEdges(node: NodeInput): string[] {
     case "start":
     case "send_message":
     case "send_media":
+    case "send_template":
     case "collect_input":
     case "set_tag": {
       const cfg = node.config as { next_node_key?: string };

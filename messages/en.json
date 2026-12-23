@@ -17,7 +17,7 @@
     "linkInvalid": "That link couldn’t be used to sign you in. If you were confirming your email, it may already be verified — just sign in below. For a password reset, request a new link and open it in the same browser you requested it from."
   },
   "Sidebar": {
-    "title": "CRM Template for WhatsApp",
+    "title": "WhatsApp CRM",
     "primaryNav": "Primary",
     "dashboard": "Dashboard",
     "inbox": "Inbox",
@@ -25,7 +25,9 @@
     "contacts": "Contacts",
     "pipelines": "Pipelines",
     "broadcasts": "Broadcasts",
+    "templates": "Templates",
     "automations": "Automations",
+    "reports": "Responses",
     "flows": "Flows",
     "aiAgents": "AI Agents",
     "settings": "Settings",
@@ -50,7 +52,9 @@
     "contacts": "Contacts",
     "pipelines": "Pipelines",
     "broadcasts": "Broadcasts",
+    "templates": "Templates",
     "automations": "Automations",
+    "reports": "Responses",
     "settings": "Settings",
     "openMenu": "Open menu",
     "openAccountMenu": "Open account menu",
@@ -1564,6 +1568,10 @@
         "send_media": {
           "label": "Send media",
           "blurb": "Sends an image, video, or document"
+        },
+        "send_template": {
+          "label": "Send template",
+          "blurb": "Sends an approved WhatsApp template"
         },
         "collect_input": {
           "label": "Collect input",

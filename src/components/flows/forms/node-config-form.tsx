@@ -25,6 +25,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 import {
   Loader2,
   Paperclip,
@@ -124,6 +125,17 @@ export function NodeConfigForm({
       return (
         <SendMediaForm
           cfg={cfg as SendMediaCfg}
+          allNodes={allNodes}
+          currentKey={node.node_key}
+          onUpdateConfig={onUpdateConfig}
+          t={t}
+        />
+      );
+
+    case "send_template":
+      return (
+        <SendTemplateForm
+          cfg={cfg as SendTemplateCfg}
           allNodes={allNodes}
           currentKey={node.node_key}
           onUpdateConfig={onUpdateConfig}
@@ -590,7 +602,7 @@ function SendListForm({
 // ============================================================
 
 interface ConditionCfg {
-  subject?: "var" | "tag" | "contact_field";
+  subject?: "var" | "tag" | "contact_field" | "message_content";
   subject_key?: string;
   operator?: "equals" | "contains" | "present" | "absent";
   value?: string;
@@ -643,9 +655,11 @@ function ConditionForm({
               <SelectItem value="var">{t("capturedVariable")}</SelectItem>
               <SelectItem value="tag">{t("contactHasTag")}</SelectItem>
               <SelectItem value="contact_field">{t("contactField")}</SelectItem>
+              <SelectItem value="message_content">Message content</SelectItem>
             </SelectContent>
           </Select>
         </div>
+        {subject !== "message_content" && (
         <div className="md:col-span-2">
           <label className="mb-1 block text-xs text-muted-foreground">
             {subject === "var"
@@ -696,6 +710,7 @@ function ConditionForm({
             />
           )}
         </div>
+        )}
       </div>
 
       <div
@@ -863,6 +878,92 @@ function useUserTags(): UserTag[] {
     };
   }, []);
   return tags;
+}
+
+interface SendTemplateCfg {
+  template_name?: string;
+  language?: string;
+  variables?: Record<string, string>;
+  next_node_key?: string;
+}
+
+function SendTemplateForm({
+  cfg,
+  allNodes,
+  currentKey,
+  onUpdateConfig,
+  t,
+}: {
+  cfg: SendTemplateCfg;
+  allNodes: BuilderNode[];
+  currentKey: string;
+  onUpdateConfig: (patch: Record<string, unknown>) => void;
+  t: ReturnType<typeof useTranslations>;
+}) {
+  const [templates, setTemplates] = useState<
+    { id: string; name: string; language?: string }[]
+  >([]);
+  useEffect(() => {
+    let cancelled = false;
+    const supabase = createClient();
+    void (async () => {
+      const { data } = await supabase
+        .from("message_templates")
+        .select("id, name, language")
+        .eq("status", "APPROVED")
+        .order("name");
+      if (!cancelled && Array.isArray(data)) {
+        setTemplates(
+          data as { id: string; name: string; language?: string }[],
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <label className="mb-1 block text-xs text-muted-foreground">
+          WhatsApp Template
+        </label>
+        <select
+          value={
+            cfg.template_name
+              ? `${cfg.template_name}::${cfg.language || "en_US"}`
+              : ""
+          }
+          onChange={(e) => {
+            const [name, lang] = e.target.value.split("::");
+            onUpdateConfig({
+              template_name: name || "",
+              language: lang || "en_US",
+            });
+          }}
+          className="h-9 w-full rounded-md border border-border bg-muted px-3 text-sm text-foreground"
+        >
+          <option value="">Select a template…</option>
+          {templates.map((tpl) => {
+            const lang = tpl.language || "en_US";
+            return (
+              <option key={tpl.id} value={`${tpl.name}::${lang}`}>
+                {tpl.name} ({lang})
+              </option>
+            );
+          })}
+        </select>
+      </div>
+      <NextNodeRow
+        label={t("advanceAfterSending")}
+        value={cfg.next_node_key ?? ""}
+        onChange={(v) => onUpdateConfig({ next_node_key: v })}
+        allNodes={allNodes}
+        currentKey={currentKey}
+      />
+    </div>
+  );
 }
 
 // ============================================================

@@ -34,7 +34,15 @@ function Select<Value, Multiple extends boolean | undefined = false>(
     collectItems(children, found)
     return found.size > 0 ? [...found].map(([value, label]) => ({ value, label })) : undefined
   }, [given, children])
-  return <SelectPrimitive.Root {...props} items={items} />
+  // Base UI treats `value={undefined}` as uncontrolled, so a controlled caller
+  // whose state starts as `undefined` triggers a controlled/uncontrolled error
+  // once a value is selected. Normalize explicit `value={undefined}` to `null`
+  // (or `[]` when multiple) so it stays controlled from the first render.
+  const normalizedProps =
+    "value" in props && props.value === undefined && props.defaultValue === undefined
+      ? { ...props, value: (props.multiple ? [] : null) as SelectPrimitive.Root.Props<Value, Multiple>["value"] }
+      : props
+  return <SelectPrimitive.Root {...normalizedProps} items={items} />
 }
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
