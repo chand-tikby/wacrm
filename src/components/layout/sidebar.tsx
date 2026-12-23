@@ -101,7 +101,7 @@ const navItems: NavItem[] = [
   { href: "/templates", labelKey: "templates", icon: FileText },
   { href: "/automations", labelKey: "automations", icon: Zap },
   { href: "/reports", labelKey: "reports", icon: BarChart3 },
-  { href: "/flows", labelKey: "flows", icon: Workflow, beta: true },
+  { href: "/flows", labelKey: "flows", icon: Workflow },
   { href: "/agents", labelKey: "aiAgents", icon: Bot },
 ];
 
