@@ -81,6 +81,12 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         <span className="truncate text-xs text-muted-foreground">{contactLabel}</span>
       </div>
 
+      {deal.notes && (
+        <p className="mt-1.5 line-clamp-1 text-[11px] text-muted-foreground/90">
+          {deal.notes}
+        </p>
+      )}
+
       <div className="mt-2 flex items-center justify-between">
         <span className="text-sm font-bold text-primary">
           {formatCurrency(deal.value, deal.currency)}

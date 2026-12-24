@@ -17,6 +17,7 @@
  */
 
 import {
+  Briefcase,
   FileText,
   Flag,
   GitFork,
@@ -51,6 +52,7 @@ export type NodeType =
   | 'collect_input'
   | 'condition'
   | 'set_tag'
+  | 'create_deal'
   | 'handoff'
   | 'end';
 
@@ -153,6 +155,12 @@ export const NODE_META: Record<
     color: 'text-pink-400',
     category: 'logic',
   },
+  create_deal: {
+    slugSeed: 'Create deal',
+    icon: Briefcase,
+    color: 'text-emerald-400',
+    category: 'logic',
+  },
   handoff: {
     slugSeed: 'Handoff to agent',
     icon: UserPlus,
@@ -204,6 +212,7 @@ const NODE_HUE: Record<NodeType, { l: number; c: number; h: number }> = {
   collect_input: { l: 0.65, c: 0.1, h: 185 }, // teal — capture
   condition: { l: 0.72, c: 0.15, h: 65 }, // amber — a fork in the road
   set_tag: { l: 0.65, c: 0.15, h: 350 }, // pink
+  create_deal: { l: 0.66, c: 0.15, h: 155 }, // emerald-mint — pipeline deal / booking
   handoff: { l: 0.65, c: 0.17, h: 16 }, // rose — hands off
   end: { l: 0.55, c: 0.01, h: 260 }, // neutral grey — terminal
 };
@@ -422,6 +431,11 @@ export function summarizeNode(
       return tagId
         ? t ? t('tagPicked', { mode, tag: tagId.slice(0, 8) }) : `${mode} tag ${tagId.slice(0, 8)}…`
         : t ? t('tagNone', { mode }) : `${mode} tag (none picked)`;
+    }
+    case 'create_deal': {
+      const title = typeof cfg.title === 'string' ? cfg.title : '';
+      const notes = typeof cfg.notes === 'string' ? cfg.notes : '';
+      return title ? truncate(notes ? `${title} · ${notes}` : title) : null;
     }
     case 'handoff': {
       const note = typeof cfg.note === 'string' ? cfg.note : '';

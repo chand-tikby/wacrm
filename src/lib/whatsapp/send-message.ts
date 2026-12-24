@@ -21,6 +21,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { InsufficientCreditsError } from '@/lib/credits';
 import {
   MetaApiError,
   sendTextMessage,
@@ -443,6 +444,9 @@ export async function sendMessageToConversation(
 
     if (lastError) throw lastError;
   } catch (err) {
+    if (err instanceof InsufficientCreditsError) {
+      throw new SendMessageError('insufficient_credits', err.message, 402);
+    }
     const baseMessage =
       err instanceof Error ? err.message : 'Unknown Meta API error';
     const cause =

@@ -83,11 +83,20 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
       (d) => d.status === "lost" && thisMonth(d),
     ).length;
 
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const followUpsDueToday = openDeals.filter(
+      (d) =>
+        typeof d.expected_close_date === "string" &&
+        d.expected_close_date.slice(0, 10) === todayStr,
+    ).length;
+
     return {
+      openCount: openDeals.length,
       totalCount,
       totalValue,
       avgValue,
       weightedValue,
+      followUpsDueToday,
       wonThisMonth,
       lostThisMonth,
     };
@@ -95,6 +104,7 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
 
   return (
     <TooltipProvider>
+      {/*
       <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-card/60 p-4 sm:grid-cols-3 xl:grid-cols-6">
         <Metric
           icon={<BarChart3 className="h-4 w-4 text-muted-foreground" />}
@@ -138,6 +148,49 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
           tooltip={t("lostThisMonthTooltip")}
           t={t}
         />
+      </div>
+      */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-border bg-card p-4">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            Open deals
+          </div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-foreground">
+            {stats.openCount}
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            Pipeline value
+          </div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-primary">
+            {formatCurrency(stats.totalValue, defaultCurrency)}
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            Follow-ups due today
+          </div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-amber-400">
+            {stats.followUpsDueToday}
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            Admitted this month
+          </div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-emerald-400">
+            {stats.wonThisMonth}
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-card p-4 sm:col-span-2 lg:col-span-4">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            Lost this month
+          </div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-rose-400">
+            {stats.lostThisMonth}
+          </div>
+        </div>
       </div>
     </TooltipProvider>
   );

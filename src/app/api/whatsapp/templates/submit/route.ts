@@ -5,7 +5,7 @@ import {
   UnauthorizedError,
   toErrorResponse,
 } from '@/lib/auth/account'
-import { submitMessageTemplate } from '@/lib/whatsapp/meta-api'
+import { MetaApiError, submitMessageTemplate } from '@/lib/whatsapp/meta-api'
 import {
   validateTemplatePayload,
   type TemplatePayload,
@@ -186,10 +186,11 @@ export async function POST(request: Request) {
       try {
         await ensureMediaHeaderHandle(payload, accessToken, accountId)
       } catch (e) {
-        return NextResponse.json(
-          { error: e instanceof Error ? e.message : t('templates.headerUploadFailed') },
-          { status: 400 },
-        )
+        const base =
+          e instanceof Error ? e.message : t('templates.headerUploadFailed')
+        const msg =
+          e instanceof MetaApiError && e.details ? `${base} (${e.details})` : base
+        return NextResponse.json({ error: msg }, { status: 400 })
       }
 
       const metaPayload = buildMetaTemplatePayload(payload)
@@ -202,7 +203,12 @@ export async function POST(request: Request) {
         metaTemplateId = meta.id
         metaStatus = meta.status
       } catch (e) {
-        const message = e instanceof Error ? e.message : t('templates.metaSubmitFailed')
+        const base =
+          e instanceof Error ? e.message : t('templates.metaSubmitFailed')
+        const message =
+          e instanceof MetaApiError && e.details
+            ? `${base} (${e.details})`
+            : base
         // Persist the failure so the user can retry; row stays DRAFT
         // until they fix and re-submit.
         await saveTemplateRow(

@@ -64,6 +64,8 @@ export function CustomFieldsPanel() {
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmDeleteField, setConfirmDeleteField] =
+    useState<CustomField | null>(null);
 
   const fetchFields = useCallback(async () => {
     if (!accountId) return;
@@ -150,14 +152,14 @@ export function CustomFieldsPanel() {
     return true;
   }
 
-  async function handleDelete(field: CustomField) {
-    if (
-      !window.confirm(
-        t('deleteConfirm', { name: field.field_name })
-      )
-    ) {
-      return;
-    }
+  function handleDelete(field: CustomField) {
+    setConfirmDeleteField(field);
+  }
+
+  async function performDelete() {
+    if (!confirmDeleteField) return;
+    const field = confirmDeleteField;
+    setConfirmDeleteField(null);
     setBusyId(field.id);
     const { error } = await supabase
       .from('custom_fields')
@@ -227,6 +229,43 @@ export function CustomFieldsPanel() {
           </ul>
         )}
       </div>
+
+      <Dialog
+        open={confirmDeleteField !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteField(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-sm bg-popover border-border">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">
+              {t('deleteTitle')}
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {confirmDeleteField
+                ? t('deleteConfirm', { name: confirmDeleteField.field_name })
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setConfirmDeleteField(null)}
+              className="border-border text-muted-foreground"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void performDelete()}
+            >
+              Delete
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

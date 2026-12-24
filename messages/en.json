@@ -588,6 +588,7 @@
         "email": "Email",
         "company": "Company",
         "tags": "Tags",
+        "followUp": "Follow up",
         "createdAt": "Created"
       },
       "loading": "Loading contacts...",
@@ -828,8 +829,8 @@
     },
     "card": {
       "noContact": "No contact",
-      "won": "Won",
-      "lost": "Lost"
+      "won": "Completed",
+      "lost": "Closed"
     },
     "form": {
       "editDeal": "Edit Deal",
@@ -849,8 +850,8 @@
       "notes": "Notes",
       "notesPlaceholder": "Add notes...",
       "status": "Status",
-      "markAsWon": "Mark as Won",
-      "markAsLost": "Mark as Lost",
+      "markAsWon": "Mark as Completed",
+      "markAsLost": "Mark as Closed",
       "reopenDeal": "Reopen deal",
       "cancel": "Cancel",
       "saving": "Saving...",
@@ -868,8 +869,8 @@
       "toastUpdated": "Deal updated",
       "toastCreated": "Deal created",
       "toastFailedStatus": "Failed to update deal status",
-      "toastMarkedWon": "Marked as won",
-      "toastMarkedLost": "Marked as lost",
+      "toastMarkedWon": "Marked as completed",
+      "toastMarkedLost": "Marked as closed",
       "toastReopened": "Deal reopened",
       "toastFailedDelete": "Failed to delete deal",
       "toastDeleted": "Deal deleted"

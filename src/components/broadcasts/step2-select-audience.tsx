@@ -10,7 +10,7 @@ import {
   type CustomFieldOperator,
 } from '@/lib/broadcast-audience';
 import { parseBroadcastCsv } from '@/lib/broadcast-csv';
-import { CustomField, Tag } from '@/types';
+import { CustomField, Pipeline, PipelineStage, Tag } from '@/types';
 import { Button } from '@/components/ui/button';
 import { PhoneCountrySelect } from '@/components/contacts/phone-country-select';
 import { toast } from 'sonner';
@@ -18,6 +18,7 @@ import {
   Users,
   Tags,
   Filter,
+  GitBranch,
   Upload,
   FileText,
   Loader2,
@@ -68,6 +69,12 @@ export function Step2SelectAudience({
       icon: Tags,
     },
     {
+      type: 'stage',
+      label: 'Filter by Follow up',
+      description: 'Send to contacts in specific pipeline stages.',
+      icon: GitBranch,
+    },
+    {
       type: 'custom_field',
       label: t('selectAudience.method.customField'),
       description: t('selectAudience.customFieldDesc'),
@@ -81,8 +88,13 @@ export function Step2SelectAudience({
     },
   ], [t]);
   const [tags, setTags] = useState<Tag[]>([]);
+  const [pipelines, setPipelines] = useState<Pipeline[]>([]);
+  const [stages, setStages] = useState<PipelineStage[]>([]);
+  const [selectedPipelineId, setSelectedPipelineId] = useState<string>('all');
+  const [stageSearch, setStageSearch] = useState('');
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
+  const [loadingStages, setLoadingStages] = useState(false);
   const [loadingFields, setLoadingFields] = useState(false);
   const [estimatedCount, setEstimatedCount] = useState<number | null>(null);
   const [loadingCount, setLoadingCount] = useState(false);
@@ -132,6 +144,37 @@ export function Step2SelectAudience({
     fetchFields();
   }, [audience.type]);
 
+  useEffect(() => {
+    if (audience.type !== 'stage' && audience.type !== 'custom_field') return;
+    async function fetchPipelinesAndStages() {
+      setLoadingStages(true);
+      try {
+        const supabase = createClient();
+        const [pRes, sRes] = await Promise.all([
+          supabase.from('pipelines').select('*').order('created_at'),
+          supabase.from('pipeline_stages').select('*').order('position'),
+        ]);
+        setPipelines(pRes.data ?? []);
+        const loadedStages = (sRes.data ?? []) as PipelineStage[];
+        setStages(loadedStages);
+        if (
+          audience.type === 'stage' &&
+          audience.stageIds &&
+          audience.stageIds.length > 0 &&
+          selectedPipelineId === 'all'
+        ) {
+          const match = loadedStages.find((s) =>
+            audience.stageIds!.includes(s.id),
+          );
+          if (match) setSelectedPipelineId(match.pipeline_id);
+        }
+      } finally {
+        setLoadingStages(false);
+      }
+    }
+    fetchPipelinesAndStages();
+  }, [audience.type]);
+
   const estimateSeq = useRef(0);
   const fetchEstimatedCount = useCallback(async () => {
     const seq = ++estimateSeq.current;
@@ -141,6 +184,7 @@ export function Step2SelectAudience({
       count = await countAudience(createClient(), {
         type: audience.type,
         tagIds: audience.tagIds,
+        stageIds: audience.stageIds,
         customField: audience.customField,
         csvContacts: audience.csvContacts,
         excludeTagIds: audience.excludeTagIds,
@@ -155,6 +199,7 @@ export function Step2SelectAudience({
   }, [
     audience.type,
     audience.tagIds,
+    audience.stageIds,
     audience.customField,
     audience.csvContacts,
     audience.excludeTagIds,
@@ -206,6 +251,14 @@ export function Step2SelectAudience({
     onUpdate({ ...audience, tagIds: updated });
   }
 
+  function toggleStage(stageId: string) {
+    const current = audience.stageIds ?? [];
+    const updated = current.includes(stageId)
+      ? current.filter((id) => id !== stageId)
+      : [...current, stageId];
+    onUpdate({ ...audience, stageIds: updated });
+  }
+
   function toggleExcludeTag(tagId: string) {
     const current = audience.excludeTagIds ?? [];
     const updated = current.includes(tagId)
@@ -226,6 +279,9 @@ export function Step2SelectAudience({
   const isValid =
     audience.type === 'all' ||
     (audience.type === 'tags' && audience.tagIds && audience.tagIds.length > 0) ||
+    (audience.type === 'stage' &&
+      audience.stageIds &&
+      audience.stageIds.length > 0) ||
     (audience.type === 'custom_field' &&
       !!audience.customField?.fieldId &&
       audience.customField.value.length > 0) ||
@@ -256,6 +312,8 @@ export function Step2SelectAudience({
                   // Wipe shape fields from other types to avoid stale
                   // config leaking across selections.
                   tagIds: option.type === 'tags' ? audience.tagIds : undefined,
+                  stageIds:
+                    option.type === 'stage' ? audience.stageIds : undefined,
                   customField:
                     option.type === 'custom_field'
                       ? audience.customField
@@ -326,6 +384,94 @@ export function Step2SelectAudience({
         </div>
       )}
 
+      {audience.type === 'stage' && (
+        <div className="space-y-4 rounded-xl border border-border bg-card/50 p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm font-medium text-foreground">
+              Select Follow up stages
+            </p>
+            {pipelines.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filter by pipeline"
+                  value={selectedPipelineId}
+                  onChange={(e) => setSelectedPipelineId(e.target.value)}
+                  className="h-8 rounded-lg border border-border bg-muted px-2.5 text-xs text-foreground outline-none focus:border-primary"
+                >
+                  <option value="all">All pipelines ({pipelines.length})</option>
+                  {pipelines.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={stageSearch}
+                  onChange={(e) => setStageSearch(e.target.value)}
+                  placeholder="Search stages…"
+                  className="h-8 w-40 rounded-lg border border-border bg-muted px-2.5 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary"
+                />
+              </div>
+            )}
+          </div>
+          {loadingStages ? (
+            <Loader2 className="h-5 w-5 animate-spin text-primary" />
+          ) : stages.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              No pipeline stages found.
+            </p>
+          ) : (
+            <div className="max-h-52 space-y-3 overflow-y-auto pr-1">
+              {pipelines
+                .filter(
+                  (p) =>
+                    selectedPipelineId === 'all' || p.id === selectedPipelineId,
+                )
+                .map((p) => {
+                  const q = stageSearch.trim().toLowerCase();
+                  const pStages = stages.filter(
+                    (s) =>
+                      s.pipeline_id === p.id &&
+                      (!q || s.name.toLowerCase().includes(q)),
+                  );
+                  if (pStages.length === 0) return null;
+                  return (
+                    <div key={p.id} className="space-y-1.5">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                        {p.name}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {pStages.map((stage) => {
+                          const isSelected = audience.stageIds?.includes(stage.id);
+                          return (
+                            <button
+                              key={stage.id}
+                              type="button"
+                              onClick={() => toggleStage(stage.id)}
+                              className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium transition-all ${
+                                isSelected
+                                  ? 'border-primary/30 bg-primary/10 text-primary'
+                                  : 'border-border bg-muted text-muted-foreground hover:border-border'
+                              }`}
+                            >
+                              <span
+                                className="mr-1.5 h-2 w-2 rounded-full"
+                                style={{ backgroundColor: stage.color }}
+                              />
+                              {stage.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      )}
+
       {audience.type === 'custom_field' && (
         <div className="space-y-3 rounded-xl border border-border bg-card/50 p-4">
           <p className="text-sm font-medium text-foreground">{t('selectAudience.method.customField')}</p>
@@ -335,12 +481,30 @@ export function Step2SelectAudience({
             <p className="text-xs text-muted-foreground">
               {t('selectAudience.errorLoadFields')}
             </p>
-          ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_140px_minmax(0,1fr)]">
+          ) : (() => {
+            const selectedField = customFields.find(
+              (f) => f.id === audience.customField?.fieldId,
+            );
+            const isFollowUpField =
+              selectedField?.field_name.trim().toLowerCase() === 'follow up' &&
+              stages.length > 0;
+            const visiblePipelines =
+              selectedPipelineId === 'all'
+                ? pipelines
+                : pipelines.filter((p) => p.id === selectedPipelineId);
+
+            return (
+            <div
+              className={`grid grid-cols-1 gap-2 ${
+                isFollowUpField && pipelines.length > 1
+                  ? 'sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_105px_minmax(0,1fr)_minmax(0,1fr)]'
+                  : 'sm:grid-cols-[minmax(0,1fr)_130px_minmax(0,1fr)]'
+              }`}
+            >
               <select
                 value={audience.customField?.fieldId ?? ''}
                 onChange={(e) => updateCustomField({ fieldId: e.target.value })}
-                className="h-9 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="h-9 w-full min-w-0 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               >
                 <option value="">{t('selectAudience.selectField')}</option>
                 {customFields.map((f) => (
@@ -356,7 +520,7 @@ export function Step2SelectAudience({
                     operator: e.target.value as CustomFieldOperator,
                   })
                 }
-                className="h-9 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="h-9 w-full min-w-0 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               >
                 {OPERATOR_OPTIONS.map((op: { value: CustomFieldOperator; label: string }) => (
                   <option key={op.value} value={op.value}>
@@ -364,15 +528,62 @@ export function Step2SelectAudience({
                   </option>
                 ))}
               </select>
-              <input
-                type="text"
-                value={audience.customField?.value ?? ''}
-                onChange={(e) => updateCustomField({ value: e.target.value })}
-                placeholder={t('selectAudience.valuePlaceholder')}
-                className="h-9 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
-              />
+              {isFollowUpField ? (
+                <>
+                  {pipelines.length > 1 && (
+                    <select
+                      aria-label="Pipeline"
+                      value={selectedPipelineId}
+                      onChange={(e) => setSelectedPipelineId(e.target.value)}
+                      className="h-9 w-full min-w-0 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    >
+                      <option value="all">All pipelines</option>
+                      {pipelines.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    value={audience.customField?.value ?? ''}
+                    onChange={(e) =>
+                      updateCustomField({ value: e.target.value })
+                    }
+                    className="h-9 w-full min-w-0 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                  >
+                    <option value="">Select stage…</option>
+                    {visiblePipelines.map((p) => {
+                      const pStages = stages.filter(
+                        (s) => s.pipeline_id === p.id,
+                      );
+                      if (pStages.length === 0) return null;
+                      return (
+                        <optgroup key={p.id} label={p.name}>
+                          {pStages.map((s) => (
+                            <option key={s.id} value={s.name}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                  </select>
+                </>
+              ) : (
+                <input
+                  type="text"
+                  value={audience.customField?.value ?? ''}
+                  onChange={(e) =>
+                    updateCustomField({ value: e.target.value })
+                  }
+                  placeholder={t('selectAudience.valuePlaceholder')}
+                  className="h-9 w-full min-w-0 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
+                />
+              )}
             </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

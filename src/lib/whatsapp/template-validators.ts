@@ -221,6 +221,9 @@ export function validateButtons(buttons: TemplateButton[] | undefined): void {
   }
 
   const counts = countButtonsByType(buttons);
+  if (counts.QUICK_REPLY > 3) {
+    throw new Error('Maximum 3 Quick Reply buttons allowed.');
+  }
   if (counts.URL > TEMPLATE_LIMITS.maxUrlButtons) {
     throw new Error(
       t('tooManyUrlButtons', { max: TEMPLATE_LIMITS.maxUrlButtons, got: counts.URL }),
@@ -267,6 +270,11 @@ export function validateButtons(buttons: TemplateButton[] | undefined): void {
     if (b.text.length > TEMPLATE_LIMITS.buttonTextMaxLength) {
       throw new Error(
         t('buttonTextTooLong', { n: i + 1, max: TEMPLATE_LIMITS.buttonTextMaxLength }),
+      );
+    }
+    if (b.type === 'QUICK_REPLY' && /\p{Extended_Pictographic}/u.test(b.text)) {
+      throw new Error(
+        `Button #${i + 1}: emojis are not allowed in Quick Reply button labels.`,
       );
     }
     switch (b.type) {

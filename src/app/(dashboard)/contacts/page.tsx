@@ -86,6 +86,8 @@ export default function ContactsPage() {
   const [totalCount, setTotalCount] = useState(0);
   // Tag filter — contacts shown must have ANY of these tags (OR).
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  const [selectedFollowUps, setSelectedFollowUps] = useState<string[]>([]);
+  const [allStages, setAllStages] = useState<{ name: string; color: string }[]>([]);
   const [countryCode, setCountryCode] = useState<string | null>(null);
 
   // Modals
@@ -114,7 +116,21 @@ export default function ContactsPage() {
   const fetchSeq = useRef(0);
 
   const fetchTags = useCallback(async () => {
-    const { data } = await supabase.from('tags').select('*');
+    const [{ data }, { data: stageRows }] = await Promise.all([
+      supabase.from('tags').select('*'),
+      supabase.from('pipeline_stages').select('name, color, position').order('position'),
+    ]);
+    if (stageRows) {
+      const seen = new Set<string>();
+      const unique: { name: string; color: string }[] = [];
+      for (const s of stageRows) {
+        const name = (s.name as string | null)?.trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        unique.push({ name, color: (s.color as string) || '#8b5cf6' });
+      }
+      setAllStages(unique);
+    }
     if (data) {
       const map: Record<string, Tag> = {};
       data.forEach((t) => (map[t.id] = t));
@@ -165,6 +181,10 @@ export default function ContactsPage() {
       }
       const rows = (data ?? []) as { contact: Contact; total_count: number }[];
       contactRows = rows.map((r) => r.contact);
+      if (selectedFollowUps.length > 0) {
+        const allowed = new Set(selectedFollowUps);
+        contactRows = contactRows.filter((c) => c.follow_up && allowed.has(c.follow_up));
+      }
       count = rows.length > 0 ? Number(rows[0].total_count) : 0;
       countIsExact = rows.length > 0;
     } else {
@@ -177,6 +197,9 @@ export default function ContactsPage() {
       const searchFilter = contactSearchFilter(term, { includeEmail: true });
       if (searchFilter) query = query.or(searchFilter);
       if (phonePattern) query = query.like('phone_normalized', phonePattern);
+      if (selectedFollowUps.length > 0) {
+        query = query.in('follow_up', selectedFollowUps);
+      }
 
       const { data, count: exactCount, error } = await query;
       if (seq !== fetchSeq.current) return; // superseded by a newer fetch
@@ -233,7 +256,7 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, countryCode, tagsMap, t]);
+  }, [supabase, page, search, selectedTagIds, selectedFollowUps, countryCode, tagsMap, t]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not
@@ -350,7 +373,19 @@ export default function ContactsPage() {
     a.name.localeCompare(b.name)
   );
   const hasActiveFilters =
-    search.trim().length > 0 || selectedTagIds.length > 0 || countryCode !== null;
+    search.trim().length > 0 ||
+    selectedTagIds.length > 0 ||
+    selectedFollowUps.length > 0 ||
+    countryCode !== null;
+
+  const toggleFollowUpFilter = (stageName: string) => {
+    setPage(0);
+    setSelectedFollowUps((prev) =>
+      prev.includes(stageName)
+        ? prev.filter((s) => s !== stageName)
+        : [...prev, stageName],
+    );
+  };
 
   function toggleTagFilter(tagId: string) {
     setSelectedTagIds((prev) =>
@@ -488,6 +523,70 @@ export default function ContactsPage() {
             </PopoverContent>
           </Popover>
 
+          <Popover>
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="outline"
+                  className="border-border text-muted-foreground hover:bg-muted shrink-0"
+                />
+              }
+            >
+              <Filter className="size-4" />
+              Filter by Follow up
+              {selectedFollowUps.length > 0 && (
+                <span className="ml-1 inline-flex items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">
+                  {selectedFollowUps.length}
+                </span>
+              )}
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-64 p-0">
+              <div className="flex items-center justify-between px-3 py-2 border-b border-border">
+                <span className="text-sm font-medium text-popover-foreground">
+                  Filter by Follow up
+                </span>
+                {selectedFollowUps.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setPage(0);
+                      setSelectedFollowUps([]);
+                    }}
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    {t('clearAll')}
+                  </button>
+                )}
+              </div>
+              {allStages.length === 0 ? (
+                <p className="px-3 py-4 text-sm text-muted-foreground text-center">
+                  No pipeline stages yet.
+                </p>
+              ) : (
+                <div className="max-h-64 overflow-y-auto py-1">
+                  {allStages.map((stage) => (
+                    <label
+                      key={stage.name}
+                      className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-muted/50"
+                    >
+                      <Checkbox
+                        checked={selectedFollowUps.includes(stage.name)}
+                        onCheckedChange={() => toggleFollowUpFilter(stage.name)}
+                        aria-label={`Filter by Follow up ${stage.name}`}
+                      />
+                      <span
+                        className="size-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: stage.color }}
+                      />
+                      <span className="text-sm text-popover-foreground truncate">
+                        {stage.name}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+
           <PhoneCountrySelect
             value={countryCode}
             onChange={(next) => {
@@ -498,8 +597,8 @@ export default function ContactsPage() {
           />
         </div>
 
-        {/* Active tag-filter chips */}
-        {selectedTagIds.length > 0 && (
+        {/* Active tag & follow-up filter chips */}
+        {(selectedTagIds.length > 0 || selectedFollowUps.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5">
             {selectedTagIds.map((id) => {
               const tag = tagsMap[id];
@@ -524,8 +623,26 @@ export default function ContactsPage() {
                 </span>
               );
             })}
+            {selectedFollowUps.map((stageName) => (
+              <span
+                key={`fu-${stageName}`}
+                className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+              >
+                {stageName}
+                <button
+                  onClick={() => toggleFollowUpFilter(stageName)}
+                  aria-label={`Remove follow-up filter ${stageName}`}
+                  className="hover:opacity-70"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
             <button
-              onClick={clearTagFilters}
+              onClick={() => {
+                clearTagFilters();
+                setSelectedFollowUps([]);
+              }}
               className="text-xs text-muted-foreground hover:text-foreground px-1"
             >
               {t('clearAll')}
@@ -582,6 +699,7 @@ export default function ContactsPage() {
               <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.email')}</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.company')}</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.tags')}</TableHead>
+              <TableHead className="text-muted-foreground hidden md:table-cell">{t('tableColumns.followUp')}</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">{t('tableColumns.createdAt')}</TableHead>
               <TableHead className="text-muted-foreground w-12" />
             </TableRow>
@@ -589,7 +707,7 @@ export default function ContactsPage() {
           <TableBody>
             {loading ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={9} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="size-6 animate-spin text-primary" />
                     <p className="text-sm text-muted-foreground">{t('loading')}</p>
@@ -598,7 +716,7 @@ export default function ContactsPage() {
               </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={9} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Users className="size-8 text-muted-foreground" />
                     <p className="text-sm text-muted-foreground">
@@ -672,6 +790,15 @@ export default function ContactsPage() {
                         </span>
                       )}
                     </div>
+                  </TableCell>
+                  <TableCell className="hidden md:table-cell">
+                    {contact.follow_up ? (
+                      <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary">
+                        {contact.follow_up}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground text-xs">-</span>
+                    )}
                   </TableCell>
                   <TableCell className="text-muted-foreground text-xs hidden lg:table-cell">
                     {new Date(contact.created_at).toLocaleDateString(locale, {

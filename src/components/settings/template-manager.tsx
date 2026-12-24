@@ -449,6 +449,11 @@ export function TemplateManager() {
 
   function addButton() {
     if (form.buttons.length >= TEMPLATE_LIMITS.maxButtonsTotal) return;
+    const qrCount = form.buttons.filter((b) => b.type === 'QUICK_REPLY').length;
+    if (qrCount >= 3) {
+      toast.error('Maximum 3 Quick Reply buttons allowed.');
+      return;
+    }
     setForm((prev) => ({
       ...prev,
       buttons: [...prev.buttons, emptyButton('QUICK_REPLY')],
@@ -996,6 +1001,15 @@ export function TemplateManager() {
                             // (per PR 148): @base-ui Select fires
                             // onValueChange(null) on deselect.
                             if (!val) return;
+                            if (
+                              val === 'QUICK_REPLY' &&
+                              btn.type !== 'QUICK_REPLY' &&
+                              form.buttons.filter((b) => b.type === 'QUICK_REPLY')
+                                .length >= 3
+                            ) {
+                              toast.error('Maximum 3 Quick Reply buttons allowed.');
+                              return;
+                            }
                             changeButtonType(i, val as TemplateButton['type']);
                           }}
                         >
@@ -1033,9 +1047,19 @@ export function TemplateManager() {
                           placeholder={t('btnLabelPlaceholder')}
                           value={btn.text}
                           maxLength={TEMPLATE_LIMITS.buttonTextMaxLength}
-                          onChange={(e) =>
-                            updateButton(i, { text: e.target.value })
-                          }
+                          onChange={(e) => {
+                            let val = e.target.value;
+                            if (
+                              btn.type === 'QUICK_REPLY' &&
+                              /\p{Extended_Pictographic}/u.test(val)
+                            ) {
+                              toast.error(
+                                'Emojis are not allowed in Quick Reply button labels.',
+                              );
+                              val = val.replace(/\p{Extended_Pictographic}/gu, '');
+                            }
+                            updateButton(i, { text: val });
+                          }}
                           className="flex-1 bg-muted border-border text-foreground placeholder:text-muted-foreground h-8 text-xs"
                         />
                         <Button

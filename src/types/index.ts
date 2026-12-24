@@ -119,6 +119,7 @@ export interface Contact {
   name?: string;
   email?: string;
   company?: string;
+  follow_up?: string | null;
   avatar_url?: string;
   referral_source?: ContactReferralSource | null;
   referral_received_at?: string | null;

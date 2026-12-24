@@ -83,6 +83,9 @@ export function PipelineSettings({
   const [newStageColor, setNewStageColor] = useState(STAGE_COLORS[0]);
   const [saving, setSaving] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [renamedStagesToConfirm, setRenamedStagesToConfirm] = useState<
+    { id: string; oldName: string; newName: string }[] | null
+  >(null);
   const [deleting, setDeleting] = useState(false);
   const wasOpen = useRef(false);
 
@@ -102,6 +105,7 @@ export function PipelineSettings({
     setName(pipeline.name);
     setLocalStages(sortByPosition(stages));
     setShowDeleteConfirm(false);
+    setRenamedStagesToConfirm(null);
   }, [open, pipeline, stages]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
@@ -119,6 +123,26 @@ export function PipelineSettings({
   }
 
   async function handleSave() {
+    const origById = new Map(stages.map((s) => [s.id, s]));
+    const renamed = localStages
+      .map((ls) => {
+        const orig = origById.get(ls.id);
+        const oldName = orig?.name.trim() ?? "";
+        const newName = ls.name.trim();
+        if (!orig || !newName || oldName === newName) return null;
+        return { id: ls.id, oldName, newName };
+      })
+      .filter((r): r is { id: string; oldName: string; newName: string } => r !== null);
+
+    if (renamed.length > 0) {
+      setRenamedStagesToConfirm(renamed);
+      return;
+    }
+
+    await performSave();
+  }
+
+  async function performSave() {
     setSaving(true);
 
     const existing = await supabase
@@ -152,6 +176,7 @@ export function PipelineSettings({
       return;
     }
 
+    setRenamedStagesToConfirm(null);
     onOpenChange(false);
     onPipelinesChanged();
     onStagesChanged();
@@ -254,6 +279,41 @@ export function PipelineSettings({
                 className="bg-red-600 text-white hover:bg-red-700"
               >
                 {deleting ? t("deleting") : t("deletePipelineBtn")}
+              </Button>
+            </div>
+          </div>
+        ) : renamedStagesToConfirm ? (
+          <div className="space-y-4 py-2">
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+              <p className="font-medium">Update linked contacts&apos; Follow up field?</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Renaming {renamedStagesToConfirm.length === 1 ? "this stage" : "these stages"} will also update the{" "}
+                <span className="font-medium text-foreground">Follow up</span> field on linked contacts:
+              </p>
+              <ul className="mt-2 space-y-1 text-xs">
+                {renamedStagesToConfirm.map((r) => (
+                  <li key={r.id} className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground line-through">{r.oldName}</span>
+                    <span>→</span>
+                    <span className="font-medium text-foreground">{r.newName}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setRenamedStagesToConfirm(null)}
+                className="border-border text-muted-foreground"
+              >
+                {t("cancel")}
+              </Button>
+              <Button
+                onClick={performSave}
+                disabled={saving}
+                className="bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                {saving ? t("saving") : "Confirm & Save"}
               </Button>
             </div>
           </div>

@@ -16,7 +16,7 @@ export interface CustomFieldFilter {
   value: string;
 }
 
-export type AudienceType = 'all' | 'tags' | 'custom_field' | 'csv';
+export type AudienceType = 'all' | 'tags' | 'stage' | 'custom_field' | 'csv';
 
 export interface CsvAudienceRow {
   phone: string;
@@ -26,6 +26,7 @@ export interface CsvAudienceRow {
 export interface AudienceConfig {
   type: AudienceType;
   tagIds?: string[];
+  stageIds?: string[];
   customField?: CustomFieldFilter;
   csvContacts?: CsvAudienceRow[];
   excludeTagIds?: string[];
@@ -60,12 +61,67 @@ export function fetchTaggedContactIds(
   });
 }
 
+export function fetchStageContactIds(
+  db: SupabaseClient,
+  stageIds: readonly string[],
+): Promise<Set<string>> {
+  return withContext('stage matches', async () => {
+    const rows = await fetchAllPages<{ contact_id: string | null }>((from, to) =>
+      db
+        .from('deals')
+        .select('contact_id')
+        .in('stage_id', stageIds as string[])
+        .not('contact_id', 'is', null)
+        .order('id')
+        .range(from, to),
+    );
+    return new Set(
+      rows
+        .map((row) => row.contact_id)
+        .filter((id): id is string => Boolean(id)),
+    );
+  });
+}
+
 export function fetchCustomFieldContactIds(
   db: SupabaseClient,
   filter: CustomFieldFilter,
 ): Promise<Set<string>> {
   return withContext('custom field matches', async () => {
     const { fieldId, operator, value } = filter;
+
+    // If the selected custom field is "Follow up", query `contacts.follow_up`
+    // directly so it stays in sync with pipeline stages without duplicating
+    // rows into `contact_custom_values`.
+    let fieldName: string | null = null;
+    try {
+      const res = await db
+        .from('custom_fields')
+        .select('field_name')
+        .eq('id', fieldId)
+        .limit(1);
+      const first = (res.data as { field_name?: string }[] | null)?.[0];
+      fieldName = first?.field_name ?? null;
+    } catch {
+      fieldName = null;
+    }
+    if (
+      typeof fieldName === 'string' &&
+      fieldName.trim().toLowerCase() === 'follow up'
+    ) {
+      const rows = await fetchAllPages<{ id: string }>((from, to) => {
+        let query = db
+          .from('contacts')
+          .select('id')
+          .not('follow_up', 'is', null);
+        if (operator === 'is') query = query.ilike('follow_up', value);
+        else if (operator === 'is_not') query = query.neq('follow_up', value);
+        else query = query.ilike('follow_up', `%${value}%`);
+        return query.order('id').range(from, to);
+      });
+      return new Set(rows.map((row) => row.id));
+    }
+
     const rows = await fetchAllPages<{ contact_id: string }>((from, to) => {
       let query = db
         .from('contact_custom_values')
@@ -164,6 +220,9 @@ async function fetchAudienceContactIds(
 ): Promise<Set<string> | null> {
   if (audience.type === 'tags' && audience.tagIds && audience.tagIds.length > 0) {
     return fetchTaggedContactIds(db, audience.tagIds);
+  }
+  if (audience.type === 'stage' && audience.stageIds && audience.stageIds.length > 0) {
+    return fetchStageContactIds(db, audience.stageIds);
   }
   if (audience.type === 'custom_field' && hasCustomFieldFilter(audience)) {
     return fetchCustomFieldContactIds(db, audience.customField);
