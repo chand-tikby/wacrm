@@ -887,7 +887,7 @@ interface PipelineOption {
 }
 
 interface MemberOption {
-  user_id: string;
+  id: string;
   label: string;
 }
 
@@ -919,7 +919,7 @@ function CreateDealForm({
           .order("position"),
         supabase
           .from("profiles")
-          .select("user_id, full_name, email")
+          .select("id, full_name, email")
           .order("full_name"),
       ]);
       if (cancelled) return;
@@ -941,7 +941,7 @@ function CreateDealForm({
       );
       setMembers(
         (mRows ?? []).map((m) => ({
-          user_id: m.user_id as string,
+          id: m.id as string,
           label:
             (m.full_name as string | null) ||
             (m.email as string | null) ||
@@ -1079,7 +1079,7 @@ function CreateDealForm({
           <SelectContent>
             <SelectItem value="unassigned">Unassigned</SelectItem>
             {members.map((m) => (
-              <SelectItem key={m.user_id} value={m.user_id}>
+              <SelectItem key={m.id} value={m.id}>
                 {m.label}
               </SelectItem>
             ))}

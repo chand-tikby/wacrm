@@ -158,6 +158,7 @@ export function TemplateManager() {
   // doesn't take the template off Meta as well as locally.
   const [templateToDelete, setTemplateToDelete] =
     useState<MessageTemplate | null>(null);
+  const [resubmitConfirmOpen, setResubmitConfirmOpen] = useState(false);
   // Header-media upload (image #230; video/document #562). Uploads to the
   // account-scoped chat-media bucket and stores the URL in
   // header_media_url; the submit route turns that into a Meta
@@ -265,10 +266,20 @@ export function TemplateManager() {
     setDialogOpen(true);
   }
 
+  function handlePrimarySubmitClick() {
+    if (form.category === 'Authentication') return;
+    if (editingId !== null) {
+      setResubmitConfirmOpen(true);
+      return;
+    }
+    void handleSubmit();
+  }
+
   async function handleSubmit() {
     // AUTHENTICATION is blocked by the persistent banner + disabled
     // submit button; this is a defensive second line of defense.
     if (form.category === 'Authentication') return;
+    setResubmitConfirmOpen(false);
     try {
       setSubmitting(true);
       const isEdit = editingId !== null;
@@ -1130,7 +1141,7 @@ export function TemplateManager() {
               {t('cancel')}
             </Button>
             <Button
-              onClick={handleSubmit}
+              onClick={handlePrimarySubmitClick}
               disabled={submitting || form.category === 'Authentication'}
               className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
@@ -1143,6 +1154,55 @@ export function TemplateManager() {
                 t('saveResubmit')
               ) : (
                 t('submitApproval')
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm-resubmit dialog when editing an existing template. */}
+      <Dialog
+        open={resubmitConfirmOpen}
+        onOpenChange={setResubmitConfirmOpen}
+      >
+        <DialogContent className="bg-popover border-border sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">
+              Resubmit template for Meta review?
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Saving your changes will send{' '}
+              <span className="font-medium text-foreground">
+                {editingTemplate?.name ?? form.name}
+              </span>{' '}
+              back to Meta for re-approval. Its status will change to{' '}
+              <span className="font-medium text-amber-400">PENDING</span> and it
+              cannot be used in broadcasts or flows until Meta approves it again.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="bg-popover border-border">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setResubmitConfirmOpen(false)}
+              disabled={submitting}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={submitting}
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  {t('saving')}
+                </>
+              ) : (
+                'Confirm & Resubmit'
               )}
             </Button>
           </DialogFooter>

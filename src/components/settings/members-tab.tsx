@@ -137,6 +137,10 @@ export function MembersTab() {
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removingMember, setRemovingMember] = useState<Member | null>(null);
+  const [pendingRoleChange, setPendingRoleChange] = useState<{
+    member: Member;
+    nextRole: AccountRole;
+  } | null>(null);
   const [pendingMemberAction, setPendingMemberAction] = useState<string | null>(
     null,
   );
@@ -417,13 +421,18 @@ export function MembersTab() {
                     {canManageMembers && !isOwnerRow && !isSelf ? (
                       <Select
                         value={member.role}
-                        onValueChange={(v) =>
+                        onValueChange={(v) => {
                           // Base UI Select can emit null on clear. We
                           // don't expose a clear affordance, so the
                           // guard is defensive — but the typed
                           // signature requires it.
-                          v && handleRoleChange(member, v as AccountRole)
-                        }
+                          if (v && v !== member.role) {
+                            setPendingRoleChange({
+                              member,
+                              nextRole: v as AccountRole,
+                            });
+                          }
+                        }}
                       >
                         <SelectTrigger
                           className="w-32 bg-muted border-border text-foreground"
@@ -568,6 +577,59 @@ export function MembersTab() {
         onOpenChange={setInviteOpen}
         onCreated={loadEverything}
       />
+
+      <Dialog
+        open={pendingRoleChange !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRoleChange(null);
+        }}
+      >
+        <DialogContent className="bg-popover border-border sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-popover-foreground">
+              <AlertTriangle className="size-4 text-amber-400" />
+              Change member role?
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Change{' '}
+              <strong className="text-foreground">
+                {pendingRoleChange?.member.full_name || t('unnamed')}
+              </strong>
+              &apos;s role from{' '}
+              <strong className="text-foreground">
+                {pendingRoleChange ? tRoles(pendingRoleChange.member.role) : ''}
+              </strong>{' '}
+              to{' '}
+              <strong className="text-foreground">
+                {pendingRoleChange ? tRoles(pendingRoleChange.nextRole) : ''}
+              </strong>
+              ? Their permissions will update immediately.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="bg-popover border-border">
+            <Button
+              variant="outline"
+              onClick={() => setPendingRoleChange(null)}
+              disabled={!!pendingMemberAction}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              onClick={() => {
+                if (!pendingRoleChange) return;
+                const { member, nextRole } = pendingRoleChange;
+                setPendingRoleChange(null);
+                void handleRoleChange(member, nextRole);
+              }}
+              disabled={!!pendingMemberAction}
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
+            >
+              Confirm change
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={removingMember !== null}

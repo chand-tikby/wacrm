@@ -61,7 +61,7 @@ export function DealForm({
 }: DealFormProps) {
   const t = useTranslations("Pipelines.form");
   const supabase = createClient();
-  const { accountId, defaultCurrency, user, canEditSettings } = useAuth();
+  const { accountId, defaultCurrency, profile, canEditSettings } = useAuth();
   const canEditDeals = useCan("send-messages");
 
   const [title, setTitle] = useState("");
@@ -112,7 +112,7 @@ export function DealForm({
       setCurrency(defaultCurrency);
       setContactId("");
       setStageId(defaultStageId || stages[0]?.id || "");
-      setAssignedTo(!canEditSettings && user?.id ? user.id : "");
+      setAssignedTo(!canEditSettings && profile?.id ? profile.id : "");
       setExpectedCloseDate("");
       setNotes("");
     }

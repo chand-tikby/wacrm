@@ -13,6 +13,8 @@ export interface ResponseReportUser {
   lastSelection?: string | null
   followUpStage?: string | null
   followUpPipeline?: string | null
+  followUpTitle?: string | null
+  followUpMatchesTemplate?: boolean
 }
 
 export interface ResponseReportCard {
@@ -477,7 +479,12 @@ export async function GET(request: Request) {
     >()
     const dealByContact = new Map<
       string,
-      { stageName: string | null; pipelineName: string | null }
+      {
+        stageName: string | null
+        pipelineName: string | null
+        title: string | null
+        matchesTemplate: boolean
+      }
     >()
 
     if (contactIds.length > 0) {
@@ -518,7 +525,7 @@ export async function GET(request: Request) {
           .order('started_at', { ascending: false }),
         supabase
           .from('deals')
-          .select('contact_id, status, pipeline_stages(name), pipelines(name)')
+          .select('contact_id, title, status, pipeline_stages(name), pipelines(name)')
           .eq('account_id', accountId)
           .in('contact_id', contactIds)
           .neq('status', 'won')
@@ -572,14 +579,24 @@ export async function GET(request: Request) {
         flowRunsByContact.set(cid, list)
       }
 
+      const tplNeedle = `(${selectedTemplate.toLowerCase()})`
       for (const d of dealRows ?? []) {
         const cid = d.contact_id as string | null
-        if (!cid || dealByContact.has(cid)) continue
+        if (!cid) continue
+        const dealTitle = (d.title as string | null) ?? null
+        const matches = Boolean(
+          dealTitle && dealTitle.toLowerCase().includes(tplNeedle),
+        )
+        const existing = dealByContact.get(cid)
+        // Prefer a deal that matches the currently selected template
+        if (existing && (existing.matchesTemplate || !matches)) continue
         const stObj = d.pipeline_stages as unknown as { name?: string } | null
         const plObj = d.pipelines as unknown as { name?: string } | null
         dealByContact.set(cid, {
           stageName: stObj?.name ?? null,
           pipelineName: plObj?.name ?? null,
+          title: dealTitle,
+          matchesTemplate: matches,
         })
       }
     }
@@ -642,6 +659,8 @@ export async function GET(request: Request) {
         followUpChoice: null,
         followUpStage: dealInfo?.stageName ?? null,
         followUpPipeline: dealInfo?.pipelineName ?? null,
+        followUpTitle: dealInfo?.title ?? null,
+        followUpMatchesTemplate: dealInfo?.matchesTemplate ?? false,
       }
 
       const isReplyToAgentInteractive =

@@ -55,7 +55,7 @@ export default function PipelinesPage() {
   const supabase = createClient();
   const canEditSettings = useCan("edit-settings");
   const canCreateDeals = useCan("send-messages");
-  const { accountId, user, accountRole } = useAuth();
+  const { accountId, profile, accountRole } = useAuth();
 
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [selectedPipelineId, setSelectedPipelineId] = useState<string>("");
@@ -92,7 +92,7 @@ export default function PipelinesPage() {
     }
     return data ?? [];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supabase, accountRole, user?.id]);
+  }, [supabase, accountRole, profile?.id]);
 
   const loadStages = useCallback(
     async (pipelineId: string) => {
@@ -112,13 +112,13 @@ export default function PipelinesPage() {
         .from("deals")
         .select("*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)")
         .eq("pipeline_id", pipelineId);
-      if (accountRole === "agent" && user?.id) {
-        query = query.eq("assigned_to", user.id);
+      if (accountRole === "agent" && profile?.id) {
+        query = query.eq("assigned_to", profile.id);
       }
       const { data } = await query.order("created_at", { ascending: false });
       return (data ?? []) as Deal[];
     },
-    [supabase, accountRole, user?.id],
+    [supabase, accountRole, profile?.id],
   );
 
   const seedDefaultPipeline = useCallback(async (): Promise<Pipeline | null> => {
@@ -227,8 +227,8 @@ export default function PipelinesPage() {
       .select("*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)")
       .neq("status", "won")
       .neq("status", "lost");
-    if (accountRole === "agent" && user?.id) {
-      dealsQuery = dealsQuery.eq("assigned_to", user.id);
+    if (accountRole === "agent" && profile?.id) {
+      dealsQuery = dealsQuery.eq("assigned_to", profile.id);
     }
     const [{ data: stageRows }, { data: dealRows }] = await Promise.all([
       supabase.from("pipeline_stages").select("*").order("position"),
@@ -265,7 +265,7 @@ export default function PipelinesPage() {
     }
     setAllDeals(loadedDeals);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supabase, accountRole, user?.id]);
+  }, [supabase, accountRole, profile?.id]);
 
   useEffect(() => {
     if (viewMode !== "callbacks") return;

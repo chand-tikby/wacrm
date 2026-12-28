@@ -79,7 +79,7 @@ export default function ContactsPage() {
   const supabase = createClient();
   const canEdit = useCan('send-messages');
   const canEditSettings = useCan('edit-settings');
-  const { accountRole, user } = useAuth();
+  const { accountRole, profile } = useAuth();
 
   const [contacts, setContacts] = useState<ContactWithTags[]>([]);
   const [loading, setLoading] = useState(true);
@@ -160,11 +160,11 @@ export default function ContactsPage() {
     const phonePattern = phoneCountryLikePattern(countryCode);
 
     let assignedContactIds: string[] | null = null;
-    if (accountRole === 'agent' && user?.id) {
+    if (accountRole === 'agent' && profile?.id) {
       const { data: assignedDeals } = await supabase
         .from('deals')
         .select('contact_id')
-        .eq('assigned_to', user.id)
+        .eq('assigned_to', profile.id)
         .not('contact_id', 'is', null);
       if (seq !== fetchSeq.current) return;
       assignedContactIds = Array.from(
@@ -293,7 +293,7 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, selectedFollowUps, countryCode, tagsMap, accountRole, user?.id, t]);
+  }, [supabase, page, search, selectedTagIds, selectedFollowUps, countryCode, tagsMap, accountRole, profile?.id, t]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not

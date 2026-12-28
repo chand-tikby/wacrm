@@ -76,7 +76,7 @@ function formatClickedAt(iso: string): string {
 }
 
 export default function ReportsPage() {
-  const { accountId, user } = useAuth();
+  const { accountId, user, profile } = useAuth();
   const canCreateDeals = useCan("send-messages");
   const supabase = useMemo(() => createClient(), []);
   const [template, setTemplate] = useState<string>("");
@@ -85,6 +85,8 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string>("all");
+  const [followUpFilter, setFollowUpFilter] = useState<"all" | "not_created" | "created">("all");
   const reqSeqRef = useRef<number>(0);
 
   // Quick Follow-up modal state
@@ -92,7 +94,7 @@ export default function ReportsPage() {
   const [pipelines, setPipelines] = useState<
     Array<{ id: string; name: string; stages: Array<{ id: string; name: string }> }>
   >([]);
-  const [members, setMembers] = useState<Array<{ user_id: string; label: string }>>([]);
+  const [members, setMembers] = useState<Array<{ id: string; label: string }>>([]);
   const [fuPipelineId, setFuPipelineId] = useState("");
   const [fuStageId, setFuStageId] = useState("");
   const [fuAssigneeId, setFuAssigneeId] = useState("");
@@ -142,13 +144,13 @@ export default function ReportsPage() {
     const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
     setFuDueDate(todayIso);
     setFuNotes(u.lastSelection || u.followUpChoice || "");
-    setFuAssigneeId(user?.id ?? "");
+    setFuAssigneeId(profile?.id ?? "");
 
     if (pipelines.length === 0) {
       const [{ data: pRows }, { data: sRows }, { data: mRows }] = await Promise.all([
         supabase.from("pipelines").select("id, name").order("created_at"),
         supabase.from("pipeline_stages").select("id, pipeline_id, name").order("position"),
-        supabase.from("profiles").select("user_id, full_name, email").order("full_name"),
+        supabase.from("profiles").select("id, full_name, email").order("full_name"),
       ]);
       const stageMap = new Map<string, Array<{ id: string; name: string }>>();
       for (const s of sRows ?? []) {
@@ -168,7 +170,7 @@ export default function ReportsPage() {
       }
       setMembers(
         (mRows ?? []).map((m) => ({
-          user_id: m.user_id as string,
+          id: m.id as string,
           label: (m.full_name as string | null) || (m.email as string | null) || "Member",
         })),
       );
@@ -254,6 +256,27 @@ export default function ReportsPage() {
 
   const step1Cards = data?.steps.find((s) => s.stepNumber === 1)?.cards ?? [];
 
+  const availableTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const u of activeEntry?.card.users ?? []) {
+      for (const tag of u.tags) set.add(tag);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [activeEntry]);
+
+  const filteredUsers = useMemo(() => {
+    const list = activeEntry?.card.users ?? [];
+    return list.filter((u) => {
+      if (tagFilter === "__none__" && u.tags.length > 0) return false;
+      if (tagFilter !== "all" && tagFilter !== "__none__" && !u.tags.includes(tagFilter)) {
+        return false;
+      }
+      if (followUpFilter === "not_created" && Boolean(u.followUpStage)) return false;
+      if (followUpFilter === "created" && !u.followUpStage) return false;
+      return true;
+    });
+  }, [activeEntry, tagFilter, followUpFilter]);
+
   const handleExportFull = () => {
     if (!data) return;
     const rows: string[][] = [];
@@ -293,7 +316,7 @@ export default function ReportsPage() {
 
   const handleExportSelected = () => {
     if (!activeEntry || !data) return;
-    const rows = activeEntry.card.users.map((u: ResponseReportUser) => [
+    const rows = filteredUsers.map((u: ResponseReportUser) => [
       u.name,
       u.phone,
       u.automationCompleted ? "Completed" : "Pending",
@@ -585,14 +608,46 @@ export default function ReportsPage() {
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleExportSelected}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Download this list (CSV)
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter by tag"
+                    value={tagFilter}
+                    onChange={(e) => setTagFilter(e.target.value)}
+                    className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    <option value="all">All tags</option>
+                    <option value="__none__">No tag</option>
+                    {availableTags.map((tag) => (
+                      <option key={tag} value={tag}>
+                        Tag: {tag}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Filter by follow up"
+                    value={followUpFilter}
+                    onChange={(e) =>
+                      setFollowUpFilter(
+                        e.target.value as "all" | "not_created" | "created",
+                      )
+                    }
+                    className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    <option value="all">All follow ups</option>
+                    <option value="not_created">Follow up not created</option>
+                    <option value="created">Follow up created</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={handleExportSelected}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download this list (CSV)
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -609,7 +664,17 @@ export default function ReportsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {activeEntry.card.users.map((u, idx) => (
+                    {filteredUsers.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="px-4 py-8 text-center text-xs text-muted-foreground"
+                        >
+                          No leads match the selected filters.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredUsers.map((u, idx) => (
                       <tr
                         key={`${u.contactId}-${u.clickedAt}-${idx}`}
                         className="transition-colors hover:bg-muted/40"
@@ -660,7 +725,7 @@ export default function ReportsPage() {
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          {u.followUpStage ? (
+                          {u.followUpStage && u.followUpMatchesTemplate ? (
                             <Link
                               href="/follow-up"
                               className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/20"
@@ -668,6 +733,26 @@ export default function ReportsPage() {
                               {u.followUpPipeline ? `${u.followUpPipeline} · ` : ""}
                               {u.followUpStage}
                             </Link>
+                          ) : u.followUpStage ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Link
+                                href="/follow-up"
+                                title={u.followUpTitle ?? undefined}
+                                className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                              >
+                                Other: {u.followUpTitle || u.followUpStage}
+                              </Link>
+                              {canCreateDeals && (
+                                <button
+                                  type="button"
+                                  onClick={() => openFollowUpModal(u)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                                >
+                                  <Plus className="h-3 w-3 text-primary" />
+                                  Follow up
+                                </button>
+                              )}
+                            </div>
                           ) : canCreateDeals ? (
                             <button
                               type="button"
@@ -690,7 +775,8 @@ export default function ReportsPage() {
                           </Link>
                         </td>
                       </tr>
-                    ))}
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -769,7 +855,7 @@ export default function ReportsPage() {
                 >
                   <option value="">Unassigned</option>
                   {members.map((m) => (
-                    <option key={m.user_id} value={m.user_id}>
+                    <option key={m.id} value={m.id}>
                       {m.label}
                     </option>
                   ))}

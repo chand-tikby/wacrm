@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { useTheme } from '@/hooks/use-theme';
+import { useCan } from '@/hooks/use-can';
 import { CURRENCIES } from '@/lib/currency';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Card } from '@/components/ui/card';
@@ -38,6 +39,7 @@ export function SettingsOverview({
   const { user, profile, accountId, accountRole, defaultCurrency, canManageMembers } =
     useAuth();
   const { mode, theme } = useTheme();
+  const canEditSettings = useCan('edit-settings');
   const t = useTranslations('Settings.overview');
   const tRoles = useTranslations('Settings.roles');
   const tSections = useTranslations('Settings.sections');
@@ -156,21 +158,25 @@ export function SettingsOverview({
     loading: boolean;
     subtitle: ReactNode;
   }[] = [
-    {
-      section: 'whatsapp',
-      loading: whatsappLoading,
-      subtitle: !whatsapp?.configured ? (
-        t('notSetup')
-      ) : whatsapp.connected ? (
-        <>
-          <StatusDot tone="ok" /> {t('connected')}
-        </>
-      ) : (
-        <>
-          <StatusDot tone="muted" /> {t('needsReconnecting')}
-        </>
-      ),
-    },
+    ...(canEditSettings
+      ? [
+          {
+            section: 'whatsapp' as const,
+            loading: whatsappLoading,
+            subtitle: !whatsapp?.configured ? (
+              t('notSetup')
+            ) : whatsapp.connected ? (
+              <>
+                <StatusDot tone="ok" /> {t('connected')}
+              </>
+            ) : (
+              <>
+                <StatusDot tone="muted" /> {t('needsReconnecting')}
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       section: 'members',
       loading: countsLoading,

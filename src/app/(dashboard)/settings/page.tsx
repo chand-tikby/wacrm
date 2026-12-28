@@ -3,8 +3,10 @@
 import { Suspense, useMemo, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { ShieldAlert } from 'lucide-react';
 
 import { useAuth } from '@/hooks/use-auth';
+import { useCan } from '@/hooks/use-can';
 import { useTheme } from '@/hooks/use-theme';
 import { SettingsRail } from '@/components/settings/settings-rail';
 import { SettingsOverview } from '@/components/settings/settings-overview';
@@ -43,7 +45,8 @@ export default function SettingsPage() {
 function SettingsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { defaultCurrency } = useAuth();
+  const { defaultCurrency, profileLoading } = useAuth();
+  const canEditSettings = useCan('edit-settings');
   const { mode } = useTheme();
   const t = useTranslations('Settings');
 
@@ -75,7 +78,22 @@ function SettingsPageInner() {
     profile: <ProfileForm />,
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
-    whatsapp: <WhatsAppConfig />,
+    whatsapp: profileLoading ? null : canEditSettings ? (
+      <WhatsAppConfig />
+    ) : (
+      <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card p-10 text-center">
+        <div className="mb-3 flex size-10 items-center justify-center rounded-full bg-amber-500/10 text-amber-400">
+          <ShieldAlert className="size-5" />
+        </div>
+        <h2 className="text-base font-semibold text-foreground">
+          Access restricted
+        </h2>
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">
+          You don&apos;t have access to view this page. Only account Owners and
+          Admins can view or edit WhatsApp credentials.
+        </p>
+      </div>
+    ),
     templates: <TemplateManager />,
     'quick-replies': <QuickRepliesManager />,
     fields: <FieldsAndTagsPanel />,
