@@ -23,7 +23,7 @@
     "inbox": "Inbox",
     "notifications": "Notifications",
     "contacts": "Contacts",
-    "pipelines": "Pipelines",
+    "pipelines": "Follow up",
     "broadcasts": "Broadcasts",
     "templates": "Templates",
     "automations": "Automations",
@@ -50,7 +50,7 @@
     "inbox": "Inbox",
     "notifications": "Notifications",
     "contacts": "Contacts",
-    "pipelines": "Pipelines",
+    "pipelines": "Follow up",
     "broadcasts": "Broadcasts",
     "templates": "Templates",
     "automations": "Automations",
@@ -820,7 +820,8 @@
         "qualified": "Qualified",
         "proposalSent": "Proposal Sent",
         "negotiation": "Negotiation",
-        "won": "Won"
+        "won": "Won",
+        "notInterested": "Not Interested"
       }
     },
     "board": {
@@ -1585,6 +1586,10 @@
         "set_tag": {
           "label": "Tag contact",
           "blurb": "Adds or removes a contact tag"
+        },
+        "create_deal": {
+          "label": "Add / update follow up",
+          "blurb": "Creates or moves a follow-up stage"
         },
         "handoff": {
           "label": "Handoff to agent",

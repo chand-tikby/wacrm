@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { Plus, Radio } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { useCan } from "@/hooks/use-can";
 import { formatCurrency } from "@/lib/currency";
 import { useTranslations } from "next-intl";
 
@@ -39,6 +40,7 @@ export function PipelineBoard({
   onEditDeal,
 }: PipelineBoardProps) {
   const { defaultCurrency } = useAuth();
+  const canEditDeals = useCan("send-messages");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
 
   const sortedStages = useMemo(
@@ -203,6 +205,7 @@ function StageColumn({
   onEditDeal: (deal: Deal) => void;
 }) {
   const t = useTranslations("Pipelines.board");
+  const canEditDeals = useCan("send-messages");
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
 
   return (
@@ -223,7 +226,7 @@ function StageColumn({
           {stage.name}
         </h3>
         <div className="flex shrink-0 items-center gap-1.5">
-          {deals.length > 0 && (
+          {canEditDeals && deals.length > 0 && (
             <Link
               href={`/broadcasts/new?stage=${stage.id}`}
               title={`Broadcast to ${stage.name}`}
@@ -266,15 +269,17 @@ function StageColumn({
         )}
       </div>
 
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => onAddDeal(stage.id)}
-        className="mt-3 w-full justify-start border border-dashed border-border bg-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
-      >
-        <Plus className="mr-1 h-3 w-3" />
-        {t("addDeal")}
-      </Button>
+        {canEditDeals && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onAddDeal(stage.id)}
+            className="mt-3 w-full justify-start border border-dashed border-border bg-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
+          >
+            <Plus className="mr-1 h-3 w-3" />
+            {t("addDeal")}
+          </Button>
+        )}
     </div>
   );
 }
@@ -288,15 +293,17 @@ function DraggableDealCard({
   stage: PipelineStage;
   onEdit: (deal: Deal) => void;
 }) {
+  const canEditDeals = useCan("send-messages");
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: deal.id,
+    disabled: !canEditDeals,
   });
 
   return (
     <div
       ref={setNodeRef}
-      {...listeners}
-      {...attributes}
+      {...(canEditDeals ? listeners : {})}
+      {...(canEditDeals ? attributes : {})}
       style={{ opacity: isDragging ? 0.3 : 1, touchAction: "none" }}
     >
       <DealCard deal={deal} stage={stage} onEdit={onEdit} />

@@ -4,6 +4,7 @@ import {
   sendMediaMessage,
   sendTemplateMessage,
   sendTextMessage,
+  sendTypingIndicator,
   type InteractiveButton,
   type InteractiveListSection,
   type MediaKind,
@@ -50,6 +51,27 @@ export async function loadAccountMetaCredentials(
   return {
     phoneNumberId: config.phone_number_id,
     accessToken: decrypt(config.access_token),
+  }
+}
+
+export async function engineSendTypingIndicator(
+  accountId: string,
+  inboundMessageId: string,
+): Promise<void> {
+  if (!inboundMessageId) return
+  try {
+    const db = supabaseAdmin()
+    const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
+      db,
+      accountId,
+    )
+    await sendTypingIndicator({
+      phoneNumberId,
+      accessToken,
+      messageId: inboundMessageId,
+    })
+  } catch {
+    // Best-effort — never block flow execution if typing indicator fails.
   }
 }
 

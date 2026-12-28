@@ -28,6 +28,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Upload,
   FileText,
@@ -138,6 +139,8 @@ export function ImportModal({
   const [tagColorByKey, setTagColorByKey] = useState<Map<string, string>>(
     new Map()
   );
+  const [bulkTagName, setBulkTagName] = useState('');
+  const [existingTags, setExistingTags] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<{
     imported: number;
@@ -154,6 +157,7 @@ export function ImportModal({
     setHasTagsColumn(false);
     setHasCompanyColumn(false);
     setTagColorByKey(new Map());
+    setBulkTagName('');
     setResult(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
@@ -190,20 +194,26 @@ export function ImportModal({
     setHasTagsColumn(csvHasTags);
     setHasCompanyColumn(csvHasCompany);
 
-    if (csvHasTags && accountId) {
+    if (accountId) {
       const { data: tags } = await supabase
         .from('tags')
         .select('name, color')
         .eq('account_id', accountId);
 
       const colors = new Map<string, string>();
+      const names: string[] = [];
       for (const tag of tags ?? []) {
         const key = tag.name.trim().toLowerCase();
-        if (!colors.has(key)) colors.set(key, tag.color);
+        if (!colors.has(key)) {
+          colors.set(key, tag.color);
+          names.push(tag.name);
+        }
       }
       setTagColorByKey(colors);
+      setExistingTags(names);
     } else {
       setTagColorByKey(new Map());
+      setExistingTags([]);
     }
   }
 
@@ -259,9 +269,21 @@ export function ImportModal({
         return true;
       });
 
+      const trimmedBulkTag = bulkTagName.trim();
+      const effectiveToInsert = trimmedBulkTag
+        ? toInsert.map((row) => {
+            const hasTag = row.tagNames.some(
+              (n) => n.trim().toLowerCase() === trimmedBulkTag.toLowerCase()
+            );
+            return hasTag
+              ? row
+              : { ...row, tagNames: [...row.tagNames, trimmedBulkTag] };
+          })
+        : toInsert;
+
       // 3) Resolve tag names → ids (admin+ may auto-create missing tags).
       //    Skip the round-trip when the import carries no tag names.
-      const allTagNames = toInsert.flatMap((row) => row.tagNames);
+      const allTagNames = effectiveToInsert.flatMap((row) => row.tagNames);
       let tagIdByKey = new Map<string, string>();
       let skippedNames: string[] = [];
       if (allTagNames.length > 0) {
@@ -280,8 +302,8 @@ export function ImportModal({
       //    that normalizes equal) counts as skipped, not failed.
       const chunkSize = 50;
 
-      for (let i = 0; i < toInsert.length; i += chunkSize) {
-        const chunk = toInsert.slice(i, i + chunkSize);
+      for (let i = 0; i < effectiveToInsert.length; i += chunkSize) {
+        const chunk = effectiveToInsert.slice(i, i + chunkSize);
         const rows = chunk.map((row) => ({
           user_id: user.id,
           account_id: accountId,
@@ -505,6 +527,38 @@ export function ImportModal({
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           {preview.length > 0 && !result && (
             <div className="space-y-3">
+              <div className="rounded-xl border border-border bg-muted/30 p-3">
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <Tag className="size-3.5 text-primary" />
+                  Tag all imported contacts (optional)
+                </label>
+                <Input
+                  value={bulkTagName}
+                  onChange={(e) => setBulkTagName(e.target.value)}
+                  placeholder="Type a new or existing tag name (e.g. DIAT Expo)"
+                  className="h-8 bg-background text-xs"
+                />
+                {existingTags.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {existingTags.slice(0, 8).map((tagName) => (
+                      <button
+                        key={tagName}
+                        type="button"
+                        onClick={() => setBulkTagName(tagName)}
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
+                          bulkTagName.trim().toLowerCase() ===
+                            tagName.trim().toLowerCase()
+                            ? 'border-primary bg-primary/15 text-primary'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {tagName}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
                   {t('preview', { count: preview.length })}

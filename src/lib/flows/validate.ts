@@ -848,6 +848,50 @@ function validateNode(
       break;
     }
 
+    case "create_deal": {
+      const cfg = node.config as {
+        pipeline_id?: string;
+        stage_id?: string;
+        next_node_key?: string;
+      };
+      if (!cfg.pipeline_id) {
+        issues.push({
+          severity: "error",
+          scope: "node",
+          node_key: node.node_key,
+          field: "pipeline_id",
+          message: "Select a pipeline for this deal step.",
+        });
+      }
+      if (!cfg.stage_id) {
+        issues.push({
+          severity: "error",
+          scope: "node",
+          node_key: node.node_key,
+          field: "stage_id",
+          message: "Select a pipeline stage for this deal step.",
+        });
+      }
+      if (!cfg.next_node_key) {
+        issues.push({
+          severity: "error",
+          scope: "node",
+          node_key: node.node_key,
+          field: "next_node_key",
+          message: t("setTagNeedsNext"),
+        });
+      } else if (!knownKeys.has(cfg.next_node_key)) {
+        issues.push({
+          severity: "error",
+          scope: "node",
+          node_key: node.node_key,
+          field: "next_node_key",
+          message: t("setTagMissingNext", { key: cfg.next_node_key }),
+        });
+      }
+      break;
+    }
+
     case "handoff":
     case "end":
       // Terminal nodes have no outgoing edges; nothing to validate
@@ -899,7 +943,8 @@ function outgoingEdges(node: NodeInput): string[] {
     case "send_media":
     case "send_template":
     case "collect_input":
-    case "set_tag": {
+    case "set_tag":
+    case "create_deal": {
       const cfg = node.config as { next_node_key?: string };
       return cfg.next_node_key ? [cfg.next_node_key] : [];
     }

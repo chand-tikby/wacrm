@@ -11,6 +11,8 @@ export interface ResponseReportUser {
   automationCompleted: boolean
   followUpChoice: string | null
   lastSelection?: string | null
+  followUpStage?: string | null
+  followUpPipeline?: string | null
 }
 
 export interface ResponseReportCard {
@@ -57,18 +59,8 @@ export async function GET(request: Request) {
     const daysParam = url.searchParams.get('days')?.trim() || '7'
     const sinceIso = getSinceIso(daysParam)
 
-    // 1. Load available templates for the selector
-    const { data: templateRows, error: tplErr } = await supabase
-      .from('message_templates')
-      .select('name, buttons')
-      .eq('account_id', accountId)
-      .order('name', { ascending: true })
-
-    if (tplErr) throw tplErr
-
-    const templates = (templateRows ?? []).map((t) => t.name as string)
-
-    // Also include any template_names that appear in sent messages or broadcasts
+    // 1. Load available templates for the selector (and if templateParam is
+    //    already known, fetch its sends in the exact same round-trip).
     let sentNamesQuery = supabase
       .from('messages')
       .select('template_name, conversations!inner(account_id)')
@@ -81,16 +73,76 @@ export async function GET(request: Request) {
     if (sinceIso) {
       sentNamesQuery = sentNamesQuery.gte('created_at', sinceIso)
     }
-    const [{ data: sentNameRows }, { data: broadcastNameRows }] =
-      await Promise.all([
-        sentNamesQuery,
-        supabase
-          .from('broadcasts')
-          .select('template_name')
-          .eq('account_id', accountId)
-          .not('template_name', 'is', null)
-          .limit(200),
-      ])
+
+    const buildSendsQueries = (tplName: string) => {
+      let sendsQuery = supabase
+        .from('messages')
+        .select(
+          'id, conversation_id, created_at, conversations!inner(id, account_id, contact_id)',
+        )
+        .eq('conversations.account_id', accountId)
+        .eq('sender_type', 'agent')
+        .eq('content_type', 'template')
+        .eq('template_name', tplName)
+        .order('created_at', { ascending: false })
+
+      if (sinceIso) {
+        sendsQuery = sendsQuery.gte('created_at', sinceIso)
+      }
+
+      let broadcastRecipientsQuery = supabase
+        .from('broadcast_recipients')
+        .select(
+          'id, contact_id, status, sent_at, created_at, broadcasts!inner(account_id, template_name)',
+        )
+        .eq('broadcasts.account_id', accountId)
+        .eq('broadcasts.template_name', tplName)
+        .in('status', ['sent', 'delivered', 'read', 'replied'])
+
+      if (sinceIso) {
+        broadcastRecipientsQuery = broadcastRecipientsQuery.gte(
+          'created_at',
+          sinceIso,
+        )
+      }
+
+      return [sendsQuery, broadcastRecipientsQuery] as const
+    }
+
+    const prefetchedQueries = templateParam
+      ? buildSendsQueries(templateParam)
+      : null
+
+    const [
+      { data: templateRows, error: tplErr },
+      { data: sentNameRows },
+      { data: broadcastNameRows },
+      prefetchedSendsRes,
+      prefetchedBrRes,
+    ] = await Promise.all([
+      supabase
+        .from('message_templates')
+        .select('name, buttons')
+        .eq('account_id', accountId)
+        .order('name', { ascending: true }),
+      sentNamesQuery,
+      supabase
+        .from('broadcasts')
+        .select('template_name')
+        .eq('account_id', accountId)
+        .not('template_name', 'is', null)
+        .limit(200),
+      prefetchedQueries
+        ? prefetchedQueries[0]
+        : Promise.resolve({ data: null, error: null }),
+      prefetchedQueries
+        ? prefetchedQueries[1]
+        : Promise.resolve({ data: null, error: null }),
+    ])
+
+    if (tplErr) throw tplErr
+
+    const templates = (templateRows ?? []).map((t) => t.name as string)
 
     const templateSet = new Set(templates)
     for (const row of sentNameRows ?? []) {
@@ -134,44 +186,22 @@ export async function GET(request: Request) {
         .map((b) => b.text!.trim().toLowerCase()),
     )
 
-    // 2. Load outbound template sends for the selected template from BOTH:
-    //    (a) direct Inbox/automation messages
-    //    (b) broadcast_recipients (broadcasts don't insert into `messages`)
-    let sendsQuery = supabase
-      .from('messages')
-      .select(
-        'id, conversation_id, created_at, conversations!inner(id, account_id, contact_id)',
-      )
-      .eq('conversations.account_id', accountId)
-      .eq('sender_type', 'agent')
-      .eq('content_type', 'template')
-      .eq('template_name', selectedTemplate)
-      .order('created_at', { ascending: false })
+    // 2. Load outbound template sends for the selected template (reuse prefetched
+    //    results if `selectedTemplate === templateParam`).
+    let sendRows = prefetchedSendsRes.data
+    let sendsErr = prefetchedSendsRes.error
+    let broadcastRows = prefetchedBrRes.data
+    let brErr = prefetchedBrRes.error
 
-    if (sinceIso) {
-      sendsQuery = sendsQuery.gte('created_at', sinceIso)
+    if (!prefetchedQueries || selectedTemplate !== templateParam) {
+      const [sq, bq] = buildSendsQueries(selectedTemplate)
+      const [sRes, bRes] = await Promise.all([sq, bq])
+      sendRows = sRes.data
+      sendsErr = sRes.error
+      broadcastRows = bRes.data
+      brErr = bRes.error
     }
 
-    let broadcastRecipientsQuery = supabase
-      .from('broadcast_recipients')
-      .select(
-        'id, contact_id, status, sent_at, created_at, broadcasts!inner(account_id, template_name)',
-      )
-      .eq('broadcasts.account_id', accountId)
-      .eq('broadcasts.template_name', selectedTemplate)
-      .in('status', ['sent', 'delivered', 'read', 'replied'])
-
-    if (sinceIso) {
-      broadcastRecipientsQuery = broadcastRecipientsQuery.gte(
-        'created_at',
-        sinceIso,
-      )
-    }
-
-    const [
-      { data: sendRows, error: sendsErr },
-      { data: broadcastRows, error: brErr },
-    ] = await Promise.all([sendsQuery, broadcastRecipientsQuery])
     if (sendsErr) throw sendsErr
     if (brErr) throw brErr
 
@@ -272,13 +302,25 @@ export async function GET(request: Request) {
       })
     }
 
-    // 3. Load ALL outbound template sends (both `messages` and `broadcast_recipients`)
-    //    in these conversations so we attribute each interactive tap only to the
-    //    most recent template sent before it.
+    // 3. Load ALL outbound template sends AND interactive messages in parallel
     const participContactIds = Array.from(new Set(contactByConv.values()))
+    let convMessagesQuery = supabase
+      .from('messages')
+      .select(
+        'id, conversation_id, sender_type, content_type, content_text, interactive_reply_id, reply_to_message_id, created_at',
+      )
+      .in('conversation_id', conversationIds)
+      .eq('content_type', 'interactive')
+      .order('created_at', { ascending: true })
+
+    if (sinceIso) {
+      convMessagesQuery = convMessagesQuery.gte('created_at', sinceIso)
+    }
+
     const [
       { data: allConvTemplates, error: tplHistErr },
       { data: allBroadcastHistory, error: brHistErr },
+      { data: convMessages, error: msgErr },
     ] = await Promise.all([
       supabase
         .from('messages')
@@ -297,10 +339,12 @@ export async function GET(request: Request) {
             .in('contact_id', participContactIds)
             .in('status', ['sent', 'delivered', 'read', 'replied'])
         : Promise.resolve({ data: [], error: null }),
+      convMessagesQuery,
     ])
 
     if (tplHistErr) throw tplHistErr
     if (brHistErr) throw brHistErr
+    if (msgErr) throw msgErr
 
     const templateNameByMsgId = new Map<string, string>()
     const templateTimelineByConv = new Map<
@@ -352,18 +396,6 @@ export async function GET(request: Request) {
       }
       return active
     }
-
-    // 4. Load outbound interactive messages (follow-up lists/buttons) + inbound interactive taps
-    const { data: convMessages, error: msgErr } = await supabase
-      .from('messages')
-      .select(
-        'id, conversation_id, sender_type, content_type, content_text, interactive_reply_id, reply_to_message_id, created_at',
-      )
-      .in('conversation_id', conversationIds)
-      .eq('content_type', 'interactive')
-      .order('created_at', { ascending: true })
-
-    if (msgErr) throw msgErr
 
     const agentInteractiveIds = new Set<string>()
     const inboundTaps: {
@@ -443,6 +475,10 @@ export async function GET(request: Request) {
       string,
       { status: string; createdAt: string }[]
     >()
+    const dealByContact = new Map<
+      string,
+      { stageName: string | null; pipelineName: string | null }
+    >()
 
     if (contactIds.length > 0) {
       const [
@@ -451,6 +487,7 @@ export async function GET(request: Request) {
         { data: pendingExecRows },
         { data: logRows },
         { data: flowRunRows },
+        { data: dealRows },
       ] = await Promise.all([
         supabase
           .from('contacts')
@@ -479,6 +516,14 @@ export async function GET(request: Request) {
           .eq('account_id', accountId)
           .in('contact_id', contactIds)
           .order('started_at', { ascending: false }),
+        supabase
+          .from('deals')
+          .select('contact_id, status, pipeline_stages(name), pipelines(name)')
+          .eq('account_id', accountId)
+          .in('contact_id', contactIds)
+          .neq('status', 'won')
+          .neq('status', 'lost')
+          .order('created_at', { ascending: false }),
       ])
 
       for (const c of contactRows ?? []) {
@@ -525,6 +570,17 @@ export async function GET(request: Request) {
             (fr.ended_at as string | null) || (fr.started_at as string),
         })
         flowRunsByContact.set(cid, list)
+      }
+
+      for (const d of dealRows ?? []) {
+        const cid = d.contact_id as string | null
+        if (!cid || dealByContact.has(cid)) continue
+        const stObj = d.pipeline_stages as unknown as { name?: string } | null
+        const plObj = d.pipelines as unknown as { name?: string } | null
+        dealByContact.set(cid, {
+          stageName: stObj?.name ?? null,
+          pipelineName: plObj?.name ?? null,
+        })
       }
     }
 
@@ -574,6 +630,7 @@ export async function GET(request: Request) {
         name: 'Unknown',
         phone: '',
       }
+      const dealInfo = dealByContact.get(contactId)
       const userEntry: ResponseReportUser = {
         contactId,
         conversationId: tap.conversationId,
@@ -583,6 +640,8 @@ export async function GET(request: Request) {
         tags: tagsMap.get(contactId) ?? [],
         automationCompleted: false,
         followUpChoice: null,
+        followUpStage: dealInfo?.stageName ?? null,
+        followUpPipeline: dealInfo?.pipelineName ?? null,
       }
 
       const isReplyToAgentInteractive =
@@ -718,17 +777,19 @@ export async function GET(request: Request) {
         lastSelection: info.latestLabel,
       }
 
-      const isNegativeStep1 =
-        info.step1Label !== null &&
-        inferTone(info.step1Label) === 'danger' &&
-        info.followUpLabel === null
+      const hasStartedAutomationOrFlow =
+        Boolean(latestRun) ||
+        Boolean(latestFlow) ||
+        contactsWithActiveWait.has(cid) ||
+        contactsWithActiveFlow.has(cid) ||
+        info.followUpLabel !== null
 
-      if (isNegativeStep1 || info.followUpLabel === null) {
-        coldUsers.push(userRow)
-      } else if (isCompleted) {
+      if (isCompleted) {
         hotUsers.push(userRow)
-      } else {
+      } else if (hasStartedAutomationOrFlow) {
         mediumUsers.push(userRow)
+      } else {
+        coldUsers.push(userRow)
       }
     }
 
@@ -752,7 +813,7 @@ export async function GET(request: Request) {
       },
       medium: {
         id: 'medium',
-        label: 'Medium',
+        label: 'Warm',
         count: mediumUsers.length,
         percentage: pct(mediumUsers.length),
         tone: 'primary' as const,

@@ -180,6 +180,24 @@ export interface SetTagNodeConfig {
   next_node_key: string;
 }
 
+export interface CreateDealNodeConfig {
+  /** Pipeline UUID where the deal is created or updated. */
+  pipeline_id: string;
+  /** Stage UUID inside that pipeline (e.g. "Preview Booked" / "Callback Scheduled"). */
+  stage_id: string;
+  /** Deal title, supports {{vars.X}}. */
+  title?: string;
+  /** Notes / booked slot details, supports {{vars.X}} (e.g. "Slot: {{vars.preferred_slot}}"). */
+  notes?: string;
+  /** Optional callback date offset in days from today (0 = today, 1 = tomorrow). */
+  due_in_days?: number | null;
+  /** Optional team member user_id to assign the follow-up to. */
+  assigned_to?: string;
+  /** Update an existing open deal for this contact in the same pipeline instead of creating a duplicate. */
+  update_existing?: boolean;
+  next_node_key: string;
+}
+
 // Terminal nodes carry no config — they just stop the run.
 export type EndNodeConfig = Record<string, never>;
 
@@ -201,6 +219,7 @@ export type FlowNodeConfig =
   | { node_type: "collect_input"; config: CollectInputNodeConfig }
   | { node_type: "condition"; config: ConditionNodeConfig }
   | { node_type: "set_tag"; config: SetTagNodeConfig }
+  | { node_type: "create_deal"; config: CreateDealNodeConfig }
   | { node_type: "handoff"; config: HandoffNodeConfig }
   | { node_type: "end"; config: EndNodeConfig };
 
@@ -398,6 +417,7 @@ export const AUTO_ADVANCING_NODE_TYPES: ReadonlySet<string> = new Set([
   "send_template",
   "condition",
   "set_tag",
+  "create_deal",
 ]);
 
 export const MAX_NODES_PER_ADVANCE = 25;

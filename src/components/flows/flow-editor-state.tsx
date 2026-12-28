@@ -211,6 +211,16 @@ export function defaultConfigFor(type: NodeType): Record<string, unknown> {
       };
     case "set_tag":
       return { mode: "add", tag_id: "", next_node_key: "" };
+    case "create_deal":
+      return {
+        pipeline_id: "",
+        stage_id: "",
+        title: "",
+        notes: "",
+        due_in_days: 0,
+        update_existing: true,
+        next_node_key: "",
+      };
     case "handoff":
       return { note: "" };
     case "end":

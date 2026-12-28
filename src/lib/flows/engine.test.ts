@@ -83,6 +83,7 @@ vi.mock("./meta-send", () => ({
   engineSendMedia: vi.fn(async () => ({ whatsapp_message_id: "wamid.2" })),
   engineSendInteractiveButtons: h.sendButtons,
   engineSendInteractiveList: h.sendList,
+  engineSendTypingIndicator: vi.fn(async () => {}),
 }));
 
 import {

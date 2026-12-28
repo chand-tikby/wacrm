@@ -208,6 +208,17 @@ export function NodeConfigForm({
         />
       );
 
+    case "create_deal":
+      return (
+        <CreateDealForm
+          cfg={cfg as CreateDealCfg}
+          allNodes={allNodes}
+          currentKey={node.node_key}
+          onUpdateConfig={onUpdateConfig}
+          t={t}
+        />
+      );
+
     case "handoff":
       return (
         <TextRow
@@ -843,6 +854,251 @@ function SetTagForm({
           )}
         </div>
       </div>
+      <NextNodeRow
+        value={cfg.next_node_key ?? ""}
+        allNodes={allNodes}
+        currentKey={currentKey}
+        onChange={(v) => onUpdateConfig({ next_node_key: v })}
+        label={t("thenAdvanceTo")}
+      />
+    </>
+  );
+}
+
+// ============================================================
+// create_deal
+// ============================================================
+
+interface CreateDealCfg {
+  pipeline_id?: string;
+  stage_id?: string;
+  title?: string;
+  notes?: string;
+  due_in_days?: number | null;
+  assigned_to?: string;
+  update_existing?: boolean;
+  next_node_key?: string;
+}
+
+interface PipelineOption {
+  id: string;
+  name: string;
+  stages: Array<{ id: string; name: string; position: number }>;
+}
+
+interface MemberOption {
+  user_id: string;
+  label: string;
+}
+
+function CreateDealForm({
+  cfg,
+  allNodes,
+  currentKey,
+  onUpdateConfig,
+  t,
+}: {
+  cfg: CreateDealCfg;
+  allNodes: BuilderNode[];
+  currentKey: string;
+  onUpdateConfig: (patch: Record<string, unknown>) => void;
+  t: ReturnType<typeof useTranslations>;
+}) {
+  const [pipelines, setPipelines] = useState<PipelineOption[]>([]);
+  const [members, setMembers] = useState<MemberOption[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const [{ data: pRows }, { data: sRows }, { data: mRows }] = await Promise.all([
+        supabase.from("pipelines").select("id, name").order("created_at"),
+        supabase
+          .from("pipeline_stages")
+          .select("id, pipeline_id, name, position")
+          .order("position"),
+        supabase
+          .from("profiles")
+          .select("user_id, full_name, email")
+          .order("full_name"),
+      ]);
+      if (cancelled) return;
+      const stageMap = new Map<
+        string,
+        Array<{ id: string; name: string; position: number }>
+      >();
+      for (const s of sRows ?? []) {
+        const list = stageMap.get(s.pipeline_id) ?? [];
+        list.push({ id: s.id, name: s.name, position: s.position });
+        stageMap.set(s.pipeline_id, list);
+      }
+      setPipelines(
+        (pRows ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          stages: stageMap.get(p.id) ?? [],
+        })),
+      );
+      setMembers(
+        (mRows ?? []).map((m) => ({
+          user_id: m.user_id as string,
+          label:
+            (m.full_name as string | null) ||
+            (m.email as string | null) ||
+            "Team member",
+        })),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selectedPipeline = pipelines.find((p) => p.id === cfg.pipeline_id);
+  const stages = selectedPipeline?.stages ?? [];
+
+  const dueValue =
+    typeof cfg.due_in_days === "number" ? String(cfg.due_in_days) : "none";
+
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div>
+          <label className="mb-1 block text-xs text-muted-foreground">
+            Follow up
+          </label>
+          <Select
+            value={cfg.pipeline_id ?? ""}
+            onValueChange={(v) => {
+              const nextPipe = pipelines.find((p) => p.id === v);
+              const firstStageId = nextPipe?.stages[0]?.id ?? "";
+              onUpdateConfig({ pipeline_id: v, stage_id: firstStageId });
+            }}
+          >
+            <SelectTrigger className="bg-muted">
+              <SelectValue placeholder="Select follow up..." />
+            </SelectTrigger>
+            <SelectContent>
+              {pipelines.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <label className="mb-1 block text-xs text-muted-foreground">
+            Stage
+          </label>
+          <Select
+            value={cfg.stage_id ?? ""}
+            onValueChange={(v) => onUpdateConfig({ stage_id: v })}
+            disabled={!cfg.pipeline_id}
+          >
+            <SelectTrigger className="bg-muted">
+              <SelectValue placeholder="Select stage..." />
+            </SelectTrigger>
+            <SelectContent>
+              {stages.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {s.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div>
+          <label className="mb-1 block text-xs text-muted-foreground">
+            Title (optional)
+          </label>
+          <Input
+            value={cfg.title ?? ""}
+            onChange={(e) => onUpdateConfig({ title: e.target.value })}
+            placeholder="Default: Contact name - Callback"
+            className="bg-muted text-xs"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs text-muted-foreground">
+            Callback due date
+          </label>
+          <Select
+            value={dueValue}
+            onValueChange={(v) =>
+              onUpdateConfig({
+                due_in_days: v === "none" ? null : Number(v),
+              })
+            }
+          >
+            <SelectTrigger className="bg-muted">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No due date</SelectItem>
+              <SelectItem value="0">Today</SelectItem>
+              <SelectItem value="1">Tomorrow (+1 day)</SelectItem>
+              <SelectItem value="2">In 2 days</SelectItem>
+              <SelectItem value="3">In 3 days</SelectItem>
+              <SelectItem value="7">In 7 days</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div>
+        <label className="mb-1 block text-xs text-muted-foreground">
+          Slot / Notes (supports {"{{vars.X}}"})
+        </label>
+        <Input
+          value={cfg.notes ?? ""}
+          onChange={(e) => onUpdateConfig({ notes: e.target.value })}
+          placeholder="Auto-fills chosen/entered slot, or use {{vars.last_reply}}"
+          className="bg-muted text-xs"
+        />
+      </div>
+
+      <div>
+        <label className="mb-1 block text-xs text-muted-foreground">
+          Assign to (optional)
+        </label>
+        <Select
+          value={cfg.assigned_to || "unassigned"}
+          onValueChange={(v) =>
+            onUpdateConfig({
+              assigned_to: v === "unassigned" ? "" : v,
+            })
+          }
+        >
+          <SelectTrigger className="bg-muted">
+            <SelectValue placeholder="Unassigned" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="unassigned">Unassigned</SelectItem>
+            {members.map((m) => (
+              <SelectItem key={m.user_id} value={m.user_id}>
+                {m.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+        <input
+          type="checkbox"
+          checked={cfg.update_existing !== false}
+          onChange={(e) =>
+            onUpdateConfig({ update_existing: e.target.checked })
+          }
+          className="h-3.5 w-3.5 rounded border-border accent-primary"
+        />
+        Update existing open follow up (avoid duplicates)
+      </label>
+
       <NextNodeRow
         value={cfg.next_node_key ?? ""}
         allNodes={allNodes}

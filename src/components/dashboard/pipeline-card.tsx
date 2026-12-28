@@ -61,7 +61,7 @@ export function PipelineCard({
               </SelectContent>
             </Select>
           ) : (
-            <Link href="/pipelines" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+            <Link href="/follow-up" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
               {t('link')}
             </Link>
           )}
@@ -117,7 +117,7 @@ export function PipelineCard({
             </div>
             {stats && stats.idleDeals > 0 ? (
               <Link
-                href="/pipelines"
+                href="/follow-up"
                 className="flex items-center gap-1.5 text-status-serious hover:underline"
               >
                 <AlertTriangle className="size-3.5" aria-hidden />

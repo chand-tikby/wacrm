@@ -39,6 +39,7 @@ import {
   engineSendMedia,
   engineSendTemplate,
   engineSendText,
+  engineSendTypingIndicator,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
@@ -47,6 +48,7 @@ import { checkRunTimeout, markRunTimedOut, type RunTimeoutCheck } from "./timeou
 import {
   type CollectInputNodeConfig,
   type ConditionNodeConfig,
+  type CreateDealNodeConfig,
   type DispatchInboundInput,
   type DispatchInboundResult,
   type FlowNodeRow,
@@ -870,6 +872,146 @@ async function advanceFromNodeKey(
       currentKey = cfg.next_node_key;
       continue;
     }
+    if (node.node_type === "create_deal") {
+      const cfg = node.config as unknown as CreateDealNodeConfig;
+      try {
+        if (!run.contact_id || !cfg.pipeline_id || !cfg.stage_id) {
+          throw new Error("Missing contact_id, pipeline_id, or stage_id");
+        }
+        const rawNotes = cfg.notes?.trim()
+          ? interpolateVars(cfg.notes.trim(), run.vars)
+          : typeof run.vars.last_reply === "string"
+            ? run.vars.last_reply.trim()
+            : "";
+        const resolvedNotes = rawNotes || null;
+
+        let resolvedTitle = cfg.title?.trim()
+          ? interpolateVars(cfg.title.trim(), run.vars)
+          : "";
+        if (!resolvedTitle) {
+          const [{ data: contactRow }, { data: lastTplRow }, { data: flowRow }] =
+            await Promise.all([
+              db
+                .from("contacts")
+                .select("name, phone")
+                .eq("id", run.contact_id)
+                .maybeSingle(),
+              run.conversation_id
+                ? db
+                    .from("messages")
+                    .select("template_name")
+                    .eq("conversation_id", run.conversation_id)
+                    .eq("sender_type", "agent")
+                    .eq("content_type", "template")
+                    .not("template_name", "is", null)
+                    .order("created_at", { ascending: false })
+                    .limit(1)
+                    .maybeSingle()
+                : Promise.resolve({ data: null }),
+              db
+                .from("flows")
+                .select("name")
+                .eq("id", run.flow_id)
+                .maybeSingle(),
+            ]);
+          const label =
+            (contactRow?.name as string | null) ||
+            (contactRow?.phone as string | null) ||
+            "Contact";
+          const sourceLabel =
+            (lastTplRow?.template_name as string | null) ||
+            (flowRow?.name as string | null) ||
+            "Callback";
+          resolvedTitle = `${label} (${sourceLabel})`;
+        }
+
+        const dueDays =
+          typeof cfg.due_in_days === "number" &&
+          Number.isFinite(cfg.due_in_days) &&
+          cfg.due_in_days >= 0
+            ? Math.floor(cfg.due_in_days)
+            : null;
+        const resolvedDueDate =
+          dueDays !== null
+            ? new Date(Date.now() + dueDays * 86_400_000)
+                .toISOString()
+                .slice(0, 10)
+            : null;
+
+        let existingDealId: string | null = null;
+        if (cfg.update_existing !== false) {
+          const { data: existing } = await db
+            .from("deals")
+            .select("id")
+            .eq("account_id", run.account_id)
+            .eq("contact_id", run.contact_id)
+            .eq("pipeline_id", cfg.pipeline_id)
+            .eq("status", "open")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          existingDealId = (existing?.id as string | undefined) ?? null;
+        }
+
+        if (existingDealId) {
+          const patch: Record<string, unknown> = {
+            stage_id: cfg.stage_id,
+          };
+          if (run.conversation_id) patch.conversation_id = run.conversation_id;
+          if (cfg.assigned_to) patch.assigned_to = cfg.assigned_to;
+          if (cfg.title?.trim()) patch.title = resolvedTitle;
+          if (resolvedNotes !== null) patch.notes = resolvedNotes;
+          if (resolvedDueDate !== null) patch.expected_close_date = resolvedDueDate;
+          const { error: updateErr } = await db
+            .from("deals")
+            .update(patch)
+            .eq("id", existingDealId);
+          if (updateErr) throw new Error(updateErr.message);
+        } else {
+          const { error: insertErr } = await db.from("deals").insert({
+            account_id: run.account_id,
+            user_id: run.user_id,
+            pipeline_id: cfg.pipeline_id,
+            stage_id: cfg.stage_id,
+            contact_id: run.contact_id,
+            conversation_id: run.conversation_id,
+            assigned_to: cfg.assigned_to || null,
+            title: resolvedTitle,
+            value: 0,
+            notes: resolvedNotes,
+            expected_close_date: resolvedDueDate,
+            status: "open",
+          });
+          if (insertErr) throw new Error(insertErr.message);
+        }
+
+        const { data: stageRow } = await db
+          .from("pipeline_stages")
+          .select("name")
+          .eq("id", cfg.stage_id)
+          .maybeSingle();
+        if (stageRow?.name) {
+          await db
+            .from("contacts")
+            .update({ follow_up: stageRow.name as string })
+            .eq("id", run.contact_id);
+        }
+
+        await logEvent(db, run.id, "node_entered", node.node_key, {
+          pipeline_id: cfg.pipeline_id,
+          stage_id: cfg.stage_id,
+          updated_existing: Boolean(existingDealId),
+          advancing_to: cfg.next_node_key,
+        });
+      } catch (err) {
+        await logEvent(db, run.id, "error", node.node_key, {
+          reason: "create_deal_failed",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
+      currentKey = cfg.next_node_key;
+      continue;
+    }
     if (node.node_type === "send_buttons") {
       // Same failure contract as send_message / send_media /
       // collect_input above: log + fail the run. Previously an
@@ -1072,10 +1214,18 @@ export async function dispatchInboundToFlows(
         };
       }
       // One SELECT for the whole flow's nodes — advance loop is now
-      // in-memory. See loadAllNodes.
+      // in-memory. Send typing indicator in parallel with loading.
+      const typingPromise =
+        typeof engineSendTypingIndicator === "function"
+          ? engineSendTypingIndicator(
+              input.accountId,
+              input.message.meta_message_id,
+            )
+          : Promise.resolve();
       const [runFlow, nodes] = await Promise.all([
         loadFlow(db, activeRun.flow_id),
         loadAllNodes(db, activeRun.flow_id),
+        typingPromise,
       ]);
       const now = new Date();
       const closure = closureForActiveRun({
@@ -1107,7 +1257,17 @@ export async function dispatchInboundToFlows(
     if (!flow || !flow.entry_node_id) {
       return { consumed: false, outcome: "no_match" };
     }
-    const nodes = await loadAllNodes(db, flow.id);
+    const typingPromise =
+      typeof engineSendTypingIndicator === "function"
+        ? engineSendTypingIndicator(
+            input.accountId,
+            input.message.meta_message_id,
+          )
+        : Promise.resolve();
+    const [nodes] = await Promise.all([
+      loadAllNodes(db, flow.id),
+      typingPromise,
+    ]);
     return startNewRun(db, flow, input, nodes);
   } catch (err) {
     console.error(
@@ -1163,7 +1323,11 @@ async function handleReplyForActiveRun(
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
     const captured = message.text.trim();
     if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
-      const newVars = { ...run.vars, [cfg.var_key]: captured };
+      const newVars = {
+        ...run.vars,
+        [cfg.var_key]: captured,
+        last_reply: captured,
+      };
       if (!(await claimReplyTransition(db, run, cfg.next_node_key, { vars: newVars }))) {
         return lostReplyRace(db, run, currentNode.node_key);
       }
@@ -1178,8 +1342,25 @@ async function handleReplyForActiveRun(
   }
 
   if (matched) {
-    if (!(await claimReplyTransition(db, run, matched))) {
+    const selectedLabel =
+      message.kind === "interactive_reply"
+        ? (message.reply_title || message.reply_id || "").trim()
+        : "";
+    const nextVars = selectedLabel
+      ? { ...run.vars, last_reply: selectedLabel }
+      : undefined;
+    if (
+      !(await claimReplyTransition(
+        db,
+        run,
+        matched,
+        nextVars ? { vars: nextVars } : undefined,
+      ))
+    ) {
       return lostReplyRace(db, run, currentNode.node_key);
+    }
+    if (nextVars) {
+      run.vars = nextVars;
     }
     const outcome = await advanceFromNodeKey(db, run, matched, nodes);
     return {

@@ -15,10 +15,10 @@ import { getT } from '@/lib/i18n/translate'
 import { resolveMetaMediaLink } from '@/lib/storage/media-access'
 import { isMediaHeaderKind } from './media-header-types'
 import { isMetaMediaId, parseMetaMediaUrl } from './meta-media-url'
-import {
-  assertTemplateCredits,
-  deductTemplateCredit,
-} from '@/lib/credits'
+// import {
+//   assertTemplateCredits,
+//   deductTemplateCredit,
+// } from '@/lib/credits'
 
 const ti = getT('Validation.interactive')
 
@@ -659,7 +659,7 @@ export async function sendTemplateMessage(
     ]
   }
 
-  await assertTemplateCredits(accountId)
+  // await assertTemplateCredits(accountId)
 
   const result = await postMessage({
     phoneNumberId,
@@ -670,7 +670,7 @@ export async function sendTemplateMessage(
     contextMessageId,
   })
 
-  await deductTemplateCredit(accountId, templateName)
+  // await deductTemplateCredit(accountId, templateName)
 
   return result
 }

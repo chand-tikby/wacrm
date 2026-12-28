@@ -23,7 +23,7 @@
     "inbox": "Bandeja de entrada",
     "notifications": "Notificaciones",
     "contacts": "Contactos",
-    "pipelines": "Pipelines",
+    "pipelines": "Follow up",
     "broadcasts": "Difusiones",
     "automations": "Automatizaciones",
     "flows": "Flujos",
@@ -48,7 +48,7 @@
     "inbox": "Bandeja de entrada",
     "notifications": "Notificaciones",
     "contacts": "Contactos",
-    "pipelines": "Pipelines",
+    "pipelines": "Follow up",
     "broadcasts": "Difusiones",
     "automations": "Automatizaciones",
     "settings": "Configuración",
@@ -815,7 +815,8 @@
         "qualified": "Calificado",
         "proposalSent": "Propuesta enviada",
         "negotiation": "Negociación",
-        "won": "Ganado"
+        "won": "Ganado",
+        "notInterested": "No interesado"
       }
     },
     "board": {
@@ -1576,6 +1577,10 @@
         "set_tag": {
           "label": "Etiquetar contacto",
           "blurb": "Agrega o quita una etiqueta del contacto"
+        },
+        "create_deal": {
+          "label": "Crear / actualizar trato",
+          "blurb": "Crea o mueve un trato en el pipeline"
         },
         "handoff": {
           "label": "Transferir a agente",

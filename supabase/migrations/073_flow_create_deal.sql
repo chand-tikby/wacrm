@@ -1,9 +1,9 @@
 -- ============================================================
 -- 073_flow_create_deal.sql
 --
--- Extends `flow_nodes.node_type` CHECK constraint with `create_deal`
--- so Flows can automatically create or update Pipeline Deals
--- (e.g. slot bookings & scheduled callbacks).
+-- Extends `flow_nodes.node_type` CHECK constraint to include
+-- `create_deal` so Flows can automatically create or update
+-- Pipeline deals (e.g. booking a callback / preview slot).
 --
 -- Idempotent — safe to re-run.
 -- ============================================================

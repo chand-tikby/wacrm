@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { useCan } from "@/hooks/use-can";
 import { CURRENCIES } from "@/lib/currency";
 import { contactSearchFilter } from "@/lib/contacts/search-filter";
 import {
@@ -60,7 +61,8 @@ export function DealForm({
 }: DealFormProps) {
   const t = useTranslations("Pipelines.form");
   const supabase = createClient();
-  const { accountId, defaultCurrency } = useAuth();
+  const { accountId, defaultCurrency, user, canEditSettings } = useAuth();
+  const canEditDeals = useCan("send-messages");
 
   const [title, setTitle] = useState("");
   const [value, setValue] = useState("");
@@ -110,7 +112,7 @@ export function DealForm({
       setCurrency(defaultCurrency);
       setContactId("");
       setStageId(defaultStageId || stages[0]?.id || "");
-      setAssignedTo("");
+      setAssignedTo(!canEditSettings && user?.id ? user.id : "");
       setExpectedCloseDate("");
       setNotes("");
     }
@@ -418,7 +420,7 @@ export function DealForm({
               />
             </div>
 
-            {deal && (
+            {deal && canEditDeals && (
               <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">
                 <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   {t("status")}
@@ -477,18 +479,20 @@ export function DealForm({
                 onClick={() => onOpenChange(false)}
                 className="flex-1 border-border bg-transparent text-muted-foreground hover:bg-muted"
               >
-                {t("cancel")}
+                {canEditDeals ? t("cancel") : "Close"}
               </Button>
-              <Button
-                onClick={handleSave}
-                disabled={saving || !title.trim() || !contactId || !stageId}
-                className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
-              >
-                {saving ? t("saving") : deal ? t("saveChanges") : t("createDeal")}
-              </Button>
+              {canEditDeals && (
+                <Button
+                  onClick={handleSave}
+                  disabled={saving || !title.trim() || !contactId || !stageId}
+                  className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                >
+                  {saving ? t("saving") : deal ? t("saveChanges") : t("createDeal")}
+                </Button>
+              )}
             </div>
 
-            {deal &&
+            {deal && canEditDeals &&
               (confirmDelete ? (
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs">
                   <span className="text-red-300">{t("deletePrompt")}</span>

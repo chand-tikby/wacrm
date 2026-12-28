@@ -23,7 +23,7 @@
     "inbox": "인박스",
     "notifications": "알림",
     "contacts": "연락처",
-    "pipelines": "파이프라인",
+    "pipelines": "Follow up",
     "broadcasts": "브로드캐스트",
     "automations": "자동화",
     "flows": "플로우",
@@ -48,7 +48,7 @@
     "inbox": "인박스",
     "notifications": "알림",
     "contacts": "연락처",
-    "pipelines": "파이프라인",
+    "pipelines": "Follow up",
     "broadcasts": "브로드캐스트",
     "automations": "자동화",
     "settings": "설정",
@@ -815,7 +815,8 @@
         "qualified": "검증됨",
         "proposalSent": "제안서 발송",
         "negotiation": "협상",
-        "won": "성사"
+        "won": "성사",
+        "notInterested": "관심 없음"
       }
     },
     "board": {
@@ -1576,6 +1577,10 @@
         "set_tag": {
           "label": "연락처 태그 지정",
           "blurb": "연락처 태그를 추가하거나 제거합니다"
+        },
+        "create_deal": {
+          "label": "거래 생성 / 업데이트",
+          "blurb": "파이프라인 거래를 생성하거나 이동합니다"
         },
         "handoff": {
           "label": "상담원에게 인계",

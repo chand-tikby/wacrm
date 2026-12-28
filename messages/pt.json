@@ -23,7 +23,7 @@
     "inbox": "Caixa de entrada",
     "notifications": "Notificações",
     "contacts": "Contatos",
-    "pipelines": "Pipelines",
+    "pipelines": "Follow up",
     "broadcasts": "Disparos",
     "automations": "Automações",
     "flows": "Fluxos",
@@ -48,7 +48,7 @@
     "inbox": "Caixa de entrada",
     "notifications": "Notificações",
     "contacts": "Contatos",
-    "pipelines": "Pipelines",
+    "pipelines": "Follow up",
     "broadcasts": "Disparos",
     "automations": "Automações",
     "settings": "Configurações",
@@ -815,7 +815,8 @@
         "qualified": "Qualificado",
         "proposalSent": "Proposta enviada",
         "negotiation": "Negociação",
-        "won": "Ganho"
+        "won": "Ganho",
+        "notInterested": "Sem interesse"
       }
     },
     "board": {
@@ -1576,6 +1577,10 @@
         "set_tag": {
           "label": "Marcar contato",
           "blurb": "Adiciona ou remove uma tag do contato"
+        },
+        "create_deal": {
+          "label": "Criar / atualizar negócio",
+          "blurb": "Cria ou move um negócio no funil"
         },
         "handoff": {
           "label": "Transferir para agente",

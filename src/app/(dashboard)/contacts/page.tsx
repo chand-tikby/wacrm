@@ -57,6 +57,7 @@ import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager
 import { PhoneCountrySelect } from '@/components/contacts/phone-country-select';
 import { phoneCountryLikePattern } from '@/lib/contacts/phone-country';
 import { useCan } from '@/hooks/use-can';
+import { useAuth } from '@/hooks/use-auth';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useLocale, useTranslations } from 'next-intl';
 import {
@@ -78,6 +79,7 @@ export default function ContactsPage() {
   const supabase = createClient();
   const canEdit = useCan('send-messages');
   const canEditSettings = useCan('edit-settings');
+  const { accountRole, user } = useAuth();
 
   const [contacts, setContacts] = useState<ContactWithTags[]>([]);
   const [loading, setLoading] = useState(true);
@@ -157,6 +159,29 @@ export default function ContactsPage() {
     const term = search.trim();
     const phonePattern = phoneCountryLikePattern(countryCode);
 
+    let assignedContactIds: string[] | null = null;
+    if (accountRole === 'agent' && user?.id) {
+      const { data: assignedDeals } = await supabase
+        .from('deals')
+        .select('contact_id')
+        .eq('assigned_to', user.id)
+        .not('contact_id', 'is', null);
+      if (seq !== fetchSeq.current) return;
+      assignedContactIds = Array.from(
+        new Set(
+          (assignedDeals ?? [])
+            .map((d) => d.contact_id as string | null)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      if (assignedContactIds.length === 0) {
+        setTotalCount(0);
+        setContacts([]);
+        setLoading(false);
+        return;
+      }
+    }
+
     let contactRows: Contact[];
     let count: number;
     let countIsExact = true;
@@ -181,11 +206,20 @@ export default function ContactsPage() {
       }
       const rows = (data ?? []) as { contact: Contact; total_count: number }[];
       contactRows = rows.map((r) => r.contact);
+      if (assignedContactIds !== null) {
+        const allowedAssigned = new Set(assignedContactIds);
+        contactRows = contactRows.filter((c) => allowedAssigned.has(c.id));
+      }
       if (selectedFollowUps.length > 0) {
         const allowed = new Set(selectedFollowUps);
         contactRows = contactRows.filter((c) => c.follow_up && allowed.has(c.follow_up));
       }
-      count = rows.length > 0 ? Number(rows[0].total_count) : 0;
+      count =
+        assignedContactIds !== null
+          ? contactRows.length
+          : rows.length > 0
+            ? Number(rows[0].total_count)
+            : 0;
       countIsExact = rows.length > 0;
     } else {
       let query = supabase
@@ -199,6 +233,9 @@ export default function ContactsPage() {
       if (phonePattern) query = query.like('phone_normalized', phonePattern);
       if (selectedFollowUps.length > 0) {
         query = query.in('follow_up', selectedFollowUps);
+      }
+      if (assignedContactIds !== null) {
+        query = query.in('id', assignedContactIds);
       }
 
       const { data, count: exactCount, error } = await query;
@@ -256,7 +293,7 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, selectedFollowUps, countryCode, tagsMap, t]);
+  }, [supabase, page, search, selectedTagIds, selectedFollowUps, countryCode, tagsMap, accountRole, user?.id, t]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not

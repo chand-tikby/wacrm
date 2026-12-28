@@ -17,14 +17,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ModeToggle } from "@/components/layout/mode-toggle";
-import { CreditsBadge } from "@/components/credits/credits-badge";
+// import { CreditsBadge } from "@/components/credits/credits-badge";
 
 const pageTitles: Record<string, string> = {
   "/dashboard": "dashboard",
   "/inbox": "inbox",
   "/notifications": "notifications",
   "/contacts": "contacts",
-  "/pipelines": "pipelines",
+  "/follow-up": "pipelines",
   "/broadcasts": "broadcasts",
   "/templates": "templates",
   "/automations": "automations",
@@ -77,7 +77,7 @@ export function Header({ onOpenSidebar }: HeaderProps) {
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
-        <CreditsBadge />
+        {/* <CreditsBadge /> */}
         <ModeToggle />
 
         <DropdownMenu>

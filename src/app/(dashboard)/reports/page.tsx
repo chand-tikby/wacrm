@@ -1,9 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Loader2, ArrowRight, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Download, Loader2, ArrowRight, RefreshCw, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { createClient } from "@/lib/supabase/client";
+import { useAuth } from "@/hooks/use-auth";
+import { useCan } from "@/hooks/use-can";
+import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import type {
   ResponseReportCard,
   ResponseReportStep,
@@ -62,15 +76,33 @@ function formatClickedAt(iso: string): string {
 }
 
 export default function ReportsPage() {
+  const { accountId, user } = useAuth();
+  const canCreateDeals = useCan("send-messages");
+  const supabase = useMemo(() => createClient(), []);
   const [template, setTemplate] = useState<string>("");
   const [days, setDays] = useState<string>("7");
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const reqSeqRef = useRef<number>(0);
+
+  // Quick Follow-up modal state
+  const [followUpUser, setFollowUpUser] = useState<ResponseReportUser | null>(null);
+  const [pipelines, setPipelines] = useState<
+    Array<{ id: string; name: string; stages: Array<{ id: string; name: string }> }>
+  >([]);
+  const [members, setMembers] = useState<Array<{ user_id: string; label: string }>>([]);
+  const [fuPipelineId, setFuPipelineId] = useState("");
+  const [fuStageId, setFuStageId] = useState("");
+  const [fuAssigneeId, setFuAssigneeId] = useState("");
+  const [fuDueDate, setFuDueDate] = useState("");
+  const [fuNotes, setFuNotes] = useState("");
+  const [savingFu, setSavingFu] = useState(false);
 
   const fetchReport = useCallback(
     async (tpl: string, range: string) => {
+      const seq = ++reqSeqRef.current;
       setLoading(true);
       setError(null);
       try {
@@ -81,24 +113,110 @@ export default function ReportsPage() {
         if (!res.ok) {
           throw new Error(json?.error || `HTTP ${res.status}`);
         }
+        if (seq !== reqSeqRef.current) return;
         setData(json as ReportData);
         if (!tpl && json.selectedTemplate) {
           setTemplate(json.selectedTemplate);
         }
       } catch (err) {
+        if (seq !== reqSeqRef.current) return;
         setError(
           err instanceof Error ? err.message : "Failed to load response report",
         );
       } finally {
-        setLoading(false);
+        if (seq === reqSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [],
   );
 
   useEffect(() => {
-    fetchReport(template, days);
-  }, [template, days, fetchReport]);
+    void fetchReport("", "7");
+  }, [fetchReport]);
+
+  const openFollowUpModal = async (u: ResponseReportUser) => {
+    setFollowUpUser(u);
+    const today = new Date();
+    const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    setFuDueDate(todayIso);
+    setFuNotes(u.lastSelection || u.followUpChoice || "");
+    setFuAssigneeId(user?.id ?? "");
+
+    if (pipelines.length === 0) {
+      const [{ data: pRows }, { data: sRows }, { data: mRows }] = await Promise.all([
+        supabase.from("pipelines").select("id, name").order("created_at"),
+        supabase.from("pipeline_stages").select("id, pipeline_id, name").order("position"),
+        supabase.from("profiles").select("user_id, full_name, email").order("full_name"),
+      ]);
+      const stageMap = new Map<string, Array<{ id: string; name: string }>>();
+      for (const s of sRows ?? []) {
+        const list = stageMap.get(s.pipeline_id) ?? [];
+        list.push({ id: s.id, name: s.name });
+        stageMap.set(s.pipeline_id, list);
+      }
+      const loaded = (pRows ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        stages: stageMap.get(p.id) ?? [],
+      }));
+      setPipelines(loaded);
+      if (loaded[0]) {
+        setFuPipelineId(loaded[0].id);
+        setFuStageId(loaded[0].stages[0]?.id ?? "");
+      }
+      setMembers(
+        (mRows ?? []).map((m) => ({
+          user_id: m.user_id as string,
+          label: (m.full_name as string | null) || (m.email as string | null) || "Member",
+        })),
+      );
+    }
+  };
+
+  const handleSaveFollowUp = async () => {
+    if (!followUpUser || !accountId || !user?.id || !fuPipelineId || !fuStageId) return;
+    setSavingFu(true);
+    try {
+      const selectedPipe = pipelines.find((p) => p.id === fuPipelineId);
+      const selectedStage = selectedPipe?.stages.find((s) => s.id === fuStageId);
+
+      const templateLabel = data?.selectedTemplate || template;
+      const { error: insertErr } = await supabase.from("deals").insert({
+        account_id: accountId,
+        user_id: user.id,
+        pipeline_id: fuPipelineId,
+        stage_id: fuStageId,
+        contact_id: followUpUser.contactId,
+        conversation_id: followUpUser.conversationId,
+        title: templateLabel
+          ? `${followUpUser.name} (${templateLabel})`
+          : `${followUpUser.name} - Follow up`,
+        value: 0,
+        notes: fuNotes.trim() || null,
+        expected_close_date: fuDueDate || null,
+        assigned_to: fuAssigneeId || null,
+        status: "open",
+      });
+      if (insertErr) throw insertErr;
+
+      if (selectedStage?.name) {
+        await supabase
+          .from("contacts")
+          .update({ follow_up: selectedStage.name })
+          .eq("id", followUpUser.contactId);
+      }
+
+      toast.success(`Added ${followUpUser.name} to Follow up`);
+      setFollowUpUser(null);
+      void fetchReport(template, days);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create follow up");
+    } finally {
+      setSavingFu(false);
+    }
+  };
 
   // Default to Hot leads (or whichever tier / step1 card is selected)
   const allCardEntries = useMemo(() => {
@@ -219,8 +337,10 @@ export default function ReportsPage() {
             aria-label="Template"
             value={template || data?.selectedTemplate || ""}
             onChange={(e) => {
+              const nextTpl = e.target.value;
               setSelectedKey(null);
-              setTemplate(e.target.value);
+              setTemplate(nextTpl);
+              void fetchReport(nextTpl, days);
             }}
             className="h-9 max-w-[220px] rounded-md border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
           >
@@ -238,7 +358,11 @@ export default function ReportsPage() {
           <select
             aria-label="Date range"
             value={days}
-            onChange={(e) => setDays(e.target.value)}
+            onChange={(e) => {
+              const nextDays = e.target.value;
+              setDays(nextDays);
+              void fetchReport(template, nextDays);
+            }}
             className="h-9 rounded-md border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
           >
             <option value="7">Last 7 days</option>
@@ -480,6 +604,7 @@ export default function ReportsPage() {
                       <th className="px-4 py-3">Automation</th>
                       <th className="px-4 py-3">Clicked at</th>
                       <th className="px-4 py-3">Tag</th>
+                      <th className="px-4 py-3">Follow up</th>
                       <th className="px-4 py-3 text-right">Chat</th>
                     </tr>
                   </thead>
@@ -534,6 +659,28 @@ export default function ReportsPage() {
                             )}
                           </div>
                         </td>
+                        <td className="px-4 py-3">
+                          {u.followUpStage ? (
+                            <Link
+                              href="/follow-up"
+                              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/20"
+                            >
+                              {u.followUpPipeline ? `${u.followUpPipeline} · ` : ""}
+                              {u.followUpStage}
+                            </Link>
+                          ) : canCreateDeals ? (
+                            <button
+                              type="button"
+                              onClick={() => openFollowUpModal(u)}
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                            >
+                              <Plus className="h-3 w-3 text-primary" />
+                              Follow up
+                            </button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-right">
                           <Link
                             href={`/inbox?c=${u.conversationId}`}
@@ -551,6 +698,113 @@ export default function ReportsPage() {
           )}
         </>
       )}
+
+      <Dialog
+        open={Boolean(followUpUser)}
+        onOpenChange={(open) => {
+          if (!open) setFollowUpUser(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md border-border bg-popover">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">
+              Add to Follow up{followUpUser ? `: ${followUpUser.name}` : ""}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-muted-foreground">Follow up</Label>
+                <select
+                  value={fuPipelineId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setFuPipelineId(nextId);
+                    const nextPipe = pipelines.find((p) => p.id === nextId);
+                    setFuStageId(nextPipe?.stages[0]?.id ?? "");
+                  }}
+                  className="mt-1 h-9 w-full rounded-md border border-border bg-muted px-2.5 text-xs text-foreground"
+                >
+                  {pipelines.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs text-muted-foreground">Stage</Label>
+                <select
+                  value={fuStageId}
+                  onChange={(e) => setFuStageId(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-md border border-border bg-muted px-2.5 text-xs text-foreground"
+                >
+                  {(pipelines.find((p) => p.id === fuPipelineId)?.stages ?? []).map(
+                    (s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-muted-foreground">Callback Date</Label>
+                <Input
+                  type="date"
+                  value={fuDueDate}
+                  onChange={(e) => setFuDueDate(e.target.value)}
+                  className="mt-1 h-9 bg-muted text-xs"
+                />
+              </div>
+              <div>
+                <Label className="text-xs text-muted-foreground">Assign to</Label>
+                <select
+                  value={fuAssigneeId}
+                  onChange={(e) => setFuAssigneeId(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-md border border-border bg-muted px-2.5 text-xs text-foreground"
+                >
+                  <option value="">Unassigned</option>
+                  {members.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs text-muted-foreground">Slot / Notes</Label>
+              <Input
+                value={fuNotes}
+                onChange={(e) => setFuNotes(e.target.value)}
+                placeholder="e.g. Interested, call at 4 PM"
+                className="mt-1 h-9 bg-muted text-xs"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setFollowUpUser(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSaveFollowUp}
+              disabled={savingFu || !fuPipelineId || !fuStageId}
+            >
+              {savingFu ? "Saving..." : "Create Follow up"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

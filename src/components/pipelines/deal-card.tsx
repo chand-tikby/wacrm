@@ -82,7 +82,7 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
       </div>
 
       {deal.notes && (
-        <p className="mt-1.5 line-clamp-1 text-[11px] text-muted-foreground/90">
+        <p className="mt-1.5 line-clamp-2 text-[11px] text-muted-foreground">
           {deal.notes}
         </p>
       )}

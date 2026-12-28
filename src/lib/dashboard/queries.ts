@@ -97,7 +97,7 @@ export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> 
         ? t('dealInStage', { title: d.title, stage: stage.name })
         : t('dealUpdated', { title: d.title }),
       at: d.updated_at,
-      href: '/pipelines',
+      href: '/follow-up',
     })
   }
 
