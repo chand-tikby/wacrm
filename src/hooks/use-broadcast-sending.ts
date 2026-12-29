@@ -52,6 +52,7 @@ interface BroadcastPayload {
    * falls back to the template's stored URL only when this is empty.
    */
   headerMediaUrl?: string;
+  assignedTo?: string | null;
 }
 
 export type BroadcastSendInterruption = 'lease_lost' | 'lease_error';
@@ -338,6 +339,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
             customField: payload.audience.customField,
             excludeTagIds: payload.audience.excludeTagIds,
             countryCode: payload.audience.countryCode,
+            assignedTo: payload.assignedTo || null,
           },
           status: 'sending',
           total_recipients: contacts.length,

@@ -27,6 +27,7 @@ import { useTranslations } from "next-intl";
 interface PipelineBoardProps {
   stages: PipelineStage[];
   deals: Deal[];
+  highlightedDealId?: string | null;
   onDealMoved: (dealId: string, newStageId: string) => void;
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
@@ -35,6 +36,7 @@ interface PipelineBoardProps {
 export function PipelineBoard({
   stages,
   deals,
+  highlightedDealId,
   onDealMoved,
   onAddDeal,
   onEditDeal,
@@ -120,6 +122,7 @@ export function PipelineBoard({
               deals={stageDeals}
               totalValue={totalValue}
               currency={defaultCurrency}
+              highlightedDealId={highlightedDealId}
               onAddDeal={onAddDeal}
               onEditDeal={onEditDeal}
             />
@@ -194,6 +197,7 @@ function StageColumn({
   deals,
   totalValue,
   currency,
+  highlightedDealId,
   onAddDeal,
   onEditDeal,
 }: {
@@ -201,6 +205,7 @@ function StageColumn({
   deals: Deal[];
   totalValue: number;
   currency: string;
+  highlightedDealId?: string | null;
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
 }) {
@@ -263,6 +268,7 @@ function StageColumn({
               key={deal.id}
               deal={deal}
               stage={stage}
+              highlighted={deal.id === highlightedDealId}
               onEdit={onEditDeal}
             />
           ))
@@ -287,10 +293,12 @@ function StageColumn({
 function DraggableDealCard({
   deal,
   stage,
+  highlighted,
   onEdit,
 }: {
   deal: Deal;
   stage: PipelineStage;
+  highlighted?: boolean;
   onEdit: (deal: Deal) => void;
 }) {
   const canEditDeals = useCan("send-messages");
@@ -306,7 +314,12 @@ function DraggableDealCard({
       {...(canEditDeals ? attributes : {})}
       style={{ opacity: isDragging ? 0.3 : 1, touchAction: "none" }}
     >
-      <DealCard deal={deal} stage={stage} onEdit={onEdit} />
+      <DealCard
+        deal={deal}
+        stage={stage}
+        highlighted={highlighted}
+        onEdit={onEdit}
+      />
     </div>
   );
 }

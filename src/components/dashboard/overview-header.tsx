@@ -43,12 +43,16 @@ export function OverviewHeader({
   name,
   range,
   onRangeChange,
+  showHealthChip = true,
+  showNewMenu = true,
 }: {
   data: DashboardOverview | null
   now: number
   name: string | null
   range: OverviewRange
   onRangeChange: (range: OverviewRange) => void
+  showHealthChip?: boolean
+  showNewMenu?: boolean
 }) {
   const t = useTranslations('Dashboard.overview.header')
   const router = useRouter()
@@ -87,7 +91,7 @@ export function OverviewHeader({
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <WhatsAppHealthChip />
+        {showHealthChip && <WhatsAppHealthChip />}
         <Tabs value={String(range)} onValueChange={(v) => onRangeChange(Number(v) as OverviewRange)}>
           <TabsList aria-label={t('rangeLabel')}>
             {OVERVIEW_RANGES.map((r) => (
@@ -97,12 +101,13 @@ export function OverviewHeader({
             ))}
           </TabsList>
         </Tabs>
-        <DropdownMenu>
-          <DropdownMenuTrigger className={buttonVariants({ size: 'sm' })}>
-            <Plus aria-hidden />
-            {t('new')}
-            <ChevronDown className="opacity-70" aria-hidden />
-          </DropdownMenuTrigger>
+        {showNewMenu && (
+          <DropdownMenu>
+            <DropdownMenuTrigger className={buttonVariants({ size: 'sm' })}>
+              <Plus aria-hidden />
+              {t('new')}
+              <ChevronDown className="opacity-70" aria-hidden />
+            </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             {NEW_ITEMS.map(({ key, href, icon: Icon }) => (
               <DropdownMenuItem key={key} onClick={() => router.push(href)}>
@@ -112,6 +117,7 @@ export function OverviewHeader({
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
       </div>
     </div>
   )

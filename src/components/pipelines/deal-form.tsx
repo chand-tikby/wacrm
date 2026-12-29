@@ -13,6 +13,7 @@ import {
 } from "@/lib/contacts/contact-picker";
 import type {
   Contact,
+  ContactNote,
   Conversation,
   Deal,
   DealStatus,
@@ -61,7 +62,7 @@ export function DealForm({
 }: DealFormProps) {
   const t = useTranslations("Pipelines.form");
   const supabase = createClient();
-  const { accountId, defaultCurrency, profile, canEditSettings } = useAuth();
+  const { accountId, defaultCurrency, user, profile, canEditSettings } = useAuth();
   const canEditDeals = useCan("send-messages");
 
   const [title, setTitle] = useState("");
@@ -85,6 +86,10 @@ export function DealForm({
   const [statusAction, setStatusAction] = useState<DealStatus | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [callHistory, setCallHistory] = useState<ContactNote[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [newCallNote, setNewCallNote] = useState("");
+  const [savingCallNote, setSavingCallNote] = useState(false);
 
   // Reset the form fields every time the sheet opens or its input
   // props change. This is a legitimate prop-driven sync; the rule is
@@ -132,6 +137,56 @@ export function DealForm({
       cancelled = true;
     };
   }, [open, supabase]);
+
+  // Load previous call / discussion history (`contact_notes`) for the selected contact
+  useEffect(() => {
+    if (!open || !contactId) {
+      setCallHistory([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingHistory(true);
+    (async () => {
+      const { data } = await supabase
+        .from("contact_notes")
+        .select("*")
+        .eq("contact_id", contactId)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (cancelled) return;
+      setCallHistory((data ?? []) as ContactNote[]);
+      setLoadingHistory(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, contactId, supabase]);
+
+  async function handleAddCallNote(textOverride?: string) {
+    const text = (textOverride ?? newCallNote).trim();
+    if (!text || !contactId || !accountId || !user?.id) return;
+    setSavingCallNote(true);
+    const { data, error } = await supabase
+      .from("contact_notes")
+      .insert({
+        contact_id: contactId,
+        account_id: accountId,
+        user_id: user.id,
+        note_text: text,
+      })
+      .select("*")
+      .single();
+    setSavingCallNote(false);
+    if (error) {
+      toast.error("Failed to save call log");
+      return;
+    }
+    if (data) {
+      setCallHistory((prev) => [data as ContactNote, ...prev]);
+    }
+    if (!textOverride) setNewCallNote("");
+    toast.success("Call note logged");
+  }
 
   useEffect(() => {
     if (!open || !accountId) return;
@@ -394,21 +449,23 @@ export function DealForm({
               </select>
             </div>
 
-            <div className="grid gap-2">
-              <Label className="text-muted-foreground">{t("assignedTo")}</Label>
-              <select
-                value={assignedTo}
-                onChange={(e) => setAssignedTo(e.target.value)}
-                className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
-              >
-                <option value="">{t("unassigned")}</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.full_name || p.email}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {canEditSettings && (
+              <div className="grid gap-2">
+                <Label className="text-muted-foreground">{t("assignedTo")}</Label>
+                <select
+                  value={assignedTo}
+                  onChange={(e) => setAssignedTo(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
+                >
+                  <option value="">{t("unassigned")}</option>
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.full_name || p.email}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="grid gap-2">
               <Label className="text-muted-foreground">{t("notes")}</Label>
@@ -419,6 +476,112 @@ export function DealForm({
                 className="min-h-[100px] border-border bg-muted text-foreground"
               />
             </div>
+
+            {contactId && (
+              <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                    Call &amp; Discussion History
+                  </p>
+                  <span className="text-[11px] text-muted-foreground">
+                    {callHistory.length}{" "}
+                    {callHistory.length === 1 ? "entry" : "entries"}
+                  </span>
+                </div>
+
+                {canEditDeals && (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        "Called - Interested",
+                        "No answer",
+                        "Call back later",
+                        "Shared details on WhatsApp",
+                      ].map((quick) => (
+                        <button
+                          key={quick}
+                          type="button"
+                          disabled={savingCallNote}
+                          onClick={() => void handleAddCallNote(quick)}
+                          className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground disabled:opacity-50"
+                        >
+                          + {quick}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <Input
+                        value={newCallNote}
+                        onChange={(e) => setNewCallNote(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleAddCallNote();
+                          }
+                        }}
+                        placeholder="Log what you talked about on this call..."
+                        className="h-8 flex-1 bg-background text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={savingCallNote || !newCallNote.trim()}
+                        onClick={() => void handleAddCallNote()}
+                        className="h-8 px-3 text-xs"
+                      >
+                        {savingCallNote ? "Saving..." : "Log"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {loadingHistory ? (
+                  <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Loading history...
+                  </div>
+                ) : callHistory.length === 0 ? (
+                  <p className="py-1 text-xs text-muted-foreground">
+                    No previous call notes yet.
+                  </p>
+                ) : (
+                  <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+                    {callHistory.map((entry) => {
+                      const author = profiles.find(
+                        (p) => p.user_id === entry.user_id,
+                      );
+                      const authorLabel =
+                        author?.full_name || author?.email || "Team member";
+                      const dateLabel = new Date(entry.created_at).toLocaleString(
+                        undefined,
+                        {
+                          day: "2-digit",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        },
+                      );
+                      return (
+                        <div
+                          key={entry.id}
+                          className="rounded-md border border-border/70 bg-background/80 px-2.5 py-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                            <span className="font-medium text-foreground">
+                              {authorLabel}
+                            </span>
+                            <span>{dateLabel}</span>
+                          </div>
+                          <p className="mt-1 whitespace-pre-wrap text-foreground">
+                            {entry.note_text}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {deal && canEditDeals && (
               <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">

@@ -1,10 +1,16 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { Suspense, useState, useEffect, useRef, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { Pipeline, PipelineStage, Deal } from "@/types";
 import { PipelineBoard } from "@/components/pipelines/pipeline-board";
-import { CallbacksTable } from "@/components/pipelines/callbacks-table";
+import {
+  CallbacksTable,
+  type CallbackFilter,
+  type TeamMemberOption,
+  type TodayCallLogItem,
+} from "@/components/pipelines/callbacks-table";
 import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
 import { DealForm } from "@/components/pipelines/deal-form";
 import { PipelineAnalytics } from "@/components/pipelines/pipeline-analytics";
@@ -50,15 +56,40 @@ const SPEC_DEFAULT_STAGES = [
 ] as const;
 
 export default function PipelinesPage() {
+  return (
+    <Suspense fallback={null}>
+      <PipelinesPageInner />
+    </Suspense>
+  );
+}
+
+function PipelinesPageInner() {
+  const searchParams = useSearchParams();
+  const initialView =
+    searchParams.get("view") === "callbacks" ? "callbacks" : "board";
+  const rawFilter = searchParams.get("filter");
+  const initialFilter: CallbackFilter =
+    rawFilter === "today" ||
+    rawFilter === "overdue" ||
+    rawFilter === "upcoming" ||
+    rawFilter === "called_today"
+      ? rawFilter
+      : "all";
+  const initialAssigneeFilter = searchParams.get("assignee") || "all";
+  const highlightDealId = searchParams.get("deal");
+  const initialPipelineParam = searchParams.get("pipeline");
+
   const t = useTranslations("Pipelines.page");
   const tGate = useTranslations("GatedButton");
   const supabase = createClient();
   const canEditSettings = useCan("edit-settings");
   const canCreateDeals = useCan("send-messages");
-  const { accountId, profile, accountRole } = useAuth();
+  const { accountId, user, profile, accountRole } = useAuth();
 
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
-  const [selectedPipelineId, setSelectedPipelineId] = useState<string>("");
+  const [selectedPipelineId, setSelectedPipelineId] = useState<string>(
+    initialPipelineParam ?? "",
+  );
   const [stages, setStages] = useState<PipelineStage[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,12 +105,29 @@ export default function PipelinesPage() {
   const [dealFormOpen, setDealFormOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [defaultStageId, setDefaultStageId] = useState<string>("");
-  const [viewMode, setViewMode] = useState<"board" | "callbacks">("board");
+  const [viewMode, setViewMode] = useState<"board" | "callbacks">(initialView);
   const [allDeals, setAllDeals] = useState<Deal[]>([]);
   const [allStages, setAllStages] = useState<PipelineStage[]>([]);
+  const [teamMembers, setTeamMembers] = useState<TeamMemberOption[]>([]);
+  const [todayCallLogs, setTodayCallLogs] = useState<TodayCallLogItem[]>([]);
+  const [callLogDate, setCallLogDate] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
 
   // Guard against double-seeding (React StrictMode double-effect in dev).
   const seedAttempted = useRef(false);
+
+  // Sync URL ?pipeline=... and ?deal=... on navigation so the target pipeline
+  // and board view are always active when arriving from Template responses.
+  useEffect(() => {
+    if (initialPipelineParam) {
+      setSelectedPipelineId(initialPipelineParam);
+    }
+    if (highlightDealId) {
+      setViewMode("board");
+    }
+  }, [initialPipelineParam, highlightDealId]);
 
   const loadPipelines = useCallback(async () => {
     const { data, error } = await supabase
@@ -222,6 +270,9 @@ export default function PipelinesPage() {
   }, [loadStages, selectedPipelineId]);
 
   const loadAllCallbacks = useCallback(async () => {
+    const dayStart = new Date(`${callLogDate}T00:00:00`);
+    const dayEnd = new Date(dayStart.getTime() + 86_400_000);
+
     let dealsQuery = supabase
       .from("deals")
       .select("*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)")
@@ -230,10 +281,24 @@ export default function PipelinesPage() {
     if (accountRole === "agent" && profile?.id) {
       dealsQuery = dealsQuery.eq("assigned_to", profile.id);
     }
-    const [{ data: stageRows }, { data: dealRows }] = await Promise.all([
-      supabase.from("pipeline_stages").select("*").order("position"),
-      dealsQuery.order("created_at", { ascending: false }),
-    ]);
+
+    let notesQuery = supabase
+      .from("contact_notes")
+      .select("id, contact_id, user_id, note_text, created_at, contact:contacts(name, phone)")
+      .gte("created_at", dayStart.toISOString())
+      .lt("created_at", dayEnd.toISOString())
+      .order("created_at", { ascending: false });
+    if (accountRole === "agent" && user?.id) {
+      notesQuery = notesQuery.eq("user_id", user.id);
+    }
+
+    const [{ data: stageRows }, { data: dealRows }, { data: noteRows }, { data: profileRows }] =
+      await Promise.all([
+        supabase.from("pipeline_stages").select("*").order("position"),
+        dealsQuery.order("created_at", { ascending: false }),
+        notesQuery,
+        supabase.from("profiles").select("id, user_id, full_name, email, account_role").order("full_name"),
+      ]);
     setAllStages((stageRows ?? []) as PipelineStage[]);
     const loadedDeals = (dealRows ?? []) as Deal[];
     const missingConvContactIds = Array.from(
@@ -264,8 +329,41 @@ export default function PipelinesPage() {
       }
     }
     setAllDeals(loadedDeals);
+
+    const authorMap = new Map<string, string>();
+    const memberList: TeamMemberOption[] = [];
+    for (const p of profileRows ?? []) {
+      const label =
+        (p.full_name as string | null) || (p.email as string | null) || "Team member";
+      authorMap.set(p.user_id as string, label);
+      if (p.account_role !== "viewer") {
+        memberList.push({ id: p.id as string, label });
+      }
+    }
+    setTeamMembers(memberList);
+    const convByContactFromDeals = new Map<string, string>();
+    for (const d of loadedDeals) {
+      if (d.contact_id && d.conversation_id && !convByContactFromDeals.has(d.contact_id)) {
+        convByContactFromDeals.set(d.contact_id, d.conversation_id);
+      }
+    }
+    const mappedLogs: TodayCallLogItem[] = (noteRows ?? []).map((n) => {
+      const cObj = n.contact as unknown as { name?: string | null; phone?: string | null } | null;
+      const cid = n.contact_id as string;
+      return {
+        id: n.id as string,
+        contact_id: cid,
+        contact_name: cObj?.name || cObj?.phone || "Unknown",
+        contact_phone: cObj?.phone || "",
+        conversation_id: convByContactFromDeals.get(cid) ?? null,
+        author_name: authorMap.get(n.user_id as string) ?? "Team member",
+        note_text: n.note_text as string,
+        created_at: n.created_at as string,
+      };
+    });
+    setTodayCallLogs(mappedLogs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supabase, accountRole, profile?.id]);
+  }, [supabase, accountRole, profile?.id, user?.id, callLogDate]);
 
   useEffect(() => {
     if (viewMode !== "callbacks") return;
@@ -515,6 +613,7 @@ export default function PipelinesPage() {
             <PipelineBoard
               stages={stages}
               deals={deals}
+              highlightedDealId={highlightDealId}
               onDealMoved={handleDealMoved}
               onAddDeal={handleAddDeal}
               onEditDeal={handleEditDeal}
@@ -524,7 +623,70 @@ export default function PipelinesPage() {
               deals={allDeals}
               stages={allStages}
               pipelines={pipelines}
+              members={teamMembers}
+              todayCallLogs={todayCallLogs}
+              callLogDate={callLogDate}
+              onCallLogDateChange={setCallLogDate}
+              initialFilter={initialFilter}
+              initialAssigneeFilter={initialAssigneeFilter}
               onEditDeal={handleEditDeal}
+              onBulkAssign={async (dealIds, assigneeIds) => {
+                if (dealIds.length === 0) return;
+                if (assigneeIds.length <= 1) {
+                  const target = assigneeIds[0] ?? null;
+                  const { error } = await supabase
+                    .from("deals")
+                    .update({ assigned_to: target })
+                    .in("id", dealIds);
+                  if (error) {
+                    toast.error("Failed to bulk assign");
+                    return;
+                  }
+                } else {
+                  await Promise.all(
+                    dealIds.map((id, idx) =>
+                      supabase
+                        .from("deals")
+                        .update({
+                          assigned_to: assigneeIds[idx % assigneeIds.length],
+                        })
+                        .eq("id", id),
+                    ),
+                  );
+                }
+                toast.success(`Assigned ${dealIds.length} follow-ups`);
+                await loadAllCallbacks();
+              }}
+              onStageChange={async (deal, newStageId) => {
+                if (deal.stage_id === newStageId) return;
+                setAllDeals((prev) =>
+                  prev.map((d) =>
+                    d.id === deal.id ? { ...d, stage_id: newStageId } : d,
+                  ),
+                );
+                setDeals((prev) =>
+                  prev.map((d) =>
+                    d.id === deal.id ? { ...d, stage_id: newStageId } : d,
+                  ),
+                );
+                const { error } = await supabase
+                  .from("deals")
+                  .update({ stage_id: newStageId })
+                  .eq("id", deal.id);
+                if (error) {
+                  toast.error(t("toastFailedMoveDeal"));
+                  void loadAllCallbacks();
+                  return;
+                }
+                const stageName = allStages.find((s) => s.id === newStageId)?.name;
+                if (stageName && deal.contact_id) {
+                  await supabase
+                    .from("contacts")
+                    .update({ follow_up: stageName })
+                    .eq("id", deal.contact_id);
+                }
+                toast.success(`Moved to ${stageName ?? "new stage"}`);
+              }}
             />
           )}
         </>

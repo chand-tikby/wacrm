@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { Deal, PipelineStage } from "@/types";
 import { Calendar, Check, X } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
@@ -8,6 +9,7 @@ import { useLocale, useTranslations } from "next-intl";
 interface DealCardProps {
   deal: Deal;
   stage: PipelineStage | null;
+  highlighted?: boolean;
   onEdit: (deal: Deal) => void;
   isOverlay?: boolean;
 }
@@ -26,14 +28,30 @@ function initials(name?: string, fallback?: string) {
   return source.charAt(0).toUpperCase();
 }
 
-export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
+export function DealCard({ deal, stage, highlighted, onEdit, isOverlay }: DealCardProps) {
   const t = useTranslations("Pipelines.card");
   const locale = useLocale();
+  const cardRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!highlighted || !cardRef.current) return;
+    const el = cardRef.current;
+    const timer = window.setTimeout(() => {
+      el.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+        inline: "center",
+      });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [highlighted]);
+
   const contactLabel = deal.contact?.name || deal.contact?.phone || t("noContact");
   const assigneeLabel = deal.assignee?.full_name || null;
 
   return (
     <button
+      ref={cardRef}
       type="button"
       onClick={(e) => {
         // `onClick` still fires after a non-drag tap because the PointerSensor
@@ -42,10 +60,12 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         e.stopPropagation();
         onEdit(deal);
       }}
-      className={`group relative w-full cursor-pointer rounded-xl border border-border/50 bg-muted/70 pl-4 pr-3 py-3 text-left shadow-sm transition-all ${
-        isOverlay
-          ? "shadow-xl"
-          : "hover:-translate-y-0.5 hover:border-border hover:bg-muted hover:shadow-lg"
+      className={`group relative w-full cursor-pointer rounded-xl border pl-4 pr-3 py-3 text-left shadow-sm transition-all ${
+        highlighted
+          ? "border-2 border-primary bg-primary/15 ring-2 ring-primary ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(139,92,246,0.35)]"
+          : isOverlay
+            ? "border-border/50 bg-muted/70 shadow-xl"
+            : "border-border/50 bg-muted/70 hover:-translate-y-0.5 hover:border-border hover:bg-muted hover:shadow-lg"
       }`}
     >
       {/* 4px left accent bar using stage color */}
@@ -59,6 +79,11 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         <h4 className="flex-1 text-sm font-semibold leading-snug text-foreground break-words">
           {deal.title}
         </h4>
+        {highlighted && (
+          <span className="inline-flex shrink-0 items-center rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">
+            Selected
+          </span>
+        )}
         {deal.status === "won" && (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
             <Check className="h-3 w-3" />

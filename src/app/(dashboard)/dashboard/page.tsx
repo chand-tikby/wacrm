@@ -30,6 +30,8 @@ import { PipelineCard } from '@/components/dashboard/pipeline-card'
 import { ReplyQueueCard } from '@/components/dashboard/reply-queue-card'
 import { SetupChecklist } from '@/components/dashboard/setup-checklist'
 import { TeamCard } from '@/components/dashboard/team-card'
+import { AgentFocusSection } from '@/components/dashboard/agent-focus-section'
+import { AdminOperationsSection } from '@/components/dashboard/admin-operations-section'
 
 const POLL_MS = 60_000
 const REALTIME_DEBOUNCE_MS = 2_000
@@ -47,7 +49,10 @@ function DashboardPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const range = parseOverviewRange(searchParams.get('range'))
-  const { defaultCurrency, profile } = useAuth()
+  const { defaultCurrency, profile, accountRole } = useAuth()
+  const isAdmin = accountRole === 'owner' || accountRole === 'admin'
+  const isAgent = accountRole === 'agent'
+  const isViewer = accountRole === 'viewer'
 
   const [overview, setOverview] = useState<DashboardOverview | null>(null)
   const [failed, setFailed] = useState(false)
@@ -149,29 +154,29 @@ function DashboardPageInner() {
         name={profile?.full_name ?? null}
         range={range}
         onRangeChange={handleRangeChange}
+        showHealthChip={isAdmin}
+        showNewMenu={!isViewer}
       />
 
-      {data && needsSetup(data.setup) ? (
+      {isAdmin && data && needsSetup(data.setup) ? (
         <SetupChecklist setup={data.setup} />
+      ) : isAgent ? (
+        <AgentFocusSection />
+      ) : isViewer ? (
+        <>
+          <AdminOperationsSection range={range} readOnly />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <PipelineCard data={data} currency={defaultCurrency} />
+            <CampaignsCard data={data} />
+          </div>
+        </>
       ) : (
         <>
-          <AttentionRow data={data} now={now} onlineCount={onlineCount} />
-          <KpiRow data={data} currency={defaultCurrency} />
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-            <MessageVolumeCard data={data} />
-            <ReplyQueueCard data={data} now={now} />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+          <AdminOperationsSection range={range} />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <PipelineCard data={data} currency={defaultCurrency} />
-            <TeamCard data={data} now={now} />
-            <div className="lg:col-span-2 2xl:col-span-1">
-              <CampaignsCard data={data} />
-            </div>
+            <MessageVolumeCard data={data} />
           </div>
-
-          <ActivityFeed items={activity} loading={activityLoading} />
         </>
       )}
     </div>

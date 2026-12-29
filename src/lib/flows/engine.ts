@@ -953,12 +953,31 @@ async function advanceFromNodeKey(
           existingDealId = (existing?.id as string | undefined) ?? null;
         }
 
+        // Flow node's assigned_to takes precedence; otherwise fall back to the
+        // most recent broadcast sent to this contact if it specifies an agent.
+        let resolvedAssignedTo: string | null = cfg.assigned_to?.trim() || null;
+        if (!resolvedAssignedTo) {
+          const { data: recentBr } = await db
+            .from("broadcast_recipients")
+            .select("broadcasts!inner(account_id, audience_filter)")
+            .eq("contact_id", run.contact_id)
+            .eq("broadcasts.account_id", run.account_id)
+            .in("status", ["sent", "delivered", "read", "replied"])
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          const brObj = recentBr?.broadcasts as unknown as {
+            audience_filter?: { assignedTo?: string | null } | null;
+          } | null;
+          resolvedAssignedTo = brObj?.audience_filter?.assignedTo || null;
+        }
+
         if (existingDealId) {
           const patch: Record<string, unknown> = {
             stage_id: cfg.stage_id,
           };
           if (run.conversation_id) patch.conversation_id = run.conversation_id;
-          if (cfg.assigned_to) patch.assigned_to = cfg.assigned_to;
+          if (resolvedAssignedTo) patch.assigned_to = resolvedAssignedTo;
           if (cfg.title?.trim()) patch.title = resolvedTitle;
           if (resolvedNotes !== null) patch.notes = resolvedNotes;
           if (resolvedDueDate !== null) patch.expected_close_date = resolvedDueDate;
@@ -975,7 +994,7 @@ async function advanceFromNodeKey(
             stage_id: cfg.stage_id,
             contact_id: run.contact_id,
             conversation_id: run.conversation_id,
-            assigned_to: cfg.assigned_to || null,
+            assigned_to: resolvedAssignedTo,
             title: resolvedTitle,
             value: 0,
             notes: resolvedNotes,
@@ -983,6 +1002,14 @@ async function advanceFromNodeKey(
             status: "open",
           });
           if (insertErr) throw new Error(insertErr.message);
+        }
+
+        if (resolvedAssignedTo && run.conversation_id) {
+          await db
+            .from("conversations")
+            .update({ assigned_to: resolvedAssignedTo })
+            .eq("id", run.conversation_id)
+            .is("assigned_to", null);
         }
 
         const { data: stageRow } = await db

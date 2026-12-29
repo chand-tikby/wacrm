@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, Loader2, ArrowRight, RefreshCw, Plus } from "lucide-react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Download, Loader2, ArrowRight, RefreshCw, Plus, Search, UserPlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
@@ -27,6 +28,14 @@ import type {
 interface ReportData {
   templates: string[];
   selectedTemplate: string;
+  broadcasts?: Array<{
+    id: string;
+    name: string;
+    sentCount?: number;
+    assignedTo?: string | null;
+    createdAt: string;
+  }>;
+  selectedBroadcastId?: string;
   days: string;
   summary: {
     templateSent: number;
@@ -76,21 +85,41 @@ function formatClickedAt(iso: string): string {
 }
 
 export default function ReportsPage() {
-  const { accountId, user, profile } = useAuth();
+  return (
+    <Suspense fallback={null}>
+      <ReportsPageInner />
+    </Suspense>
+  );
+}
+
+function ReportsPageInner() {
+  const searchParams = useSearchParams();
+  const initialTemplate = searchParams.get("template") ?? "";
+  const initialDays = searchParams.get("days") ?? "7";
+  const initialBroadcast = searchParams.get("broadcast") ?? "";
+  const { accountId, user, profile, accountRole } = useAuth();
   const canCreateDeals = useCan("send-messages");
+  const canEditSettings = useCan("edit-settings");
   const supabase = useMemo(() => createClient(), []);
-  const [template, setTemplate] = useState<string>("");
-  const [days, setDays] = useState<string>("7");
+  const [template, setTemplate] = useState<string>(initialTemplate);
+  const [days, setDays] = useState<string>(initialDays);
+  const [broadcastId, setBroadcastId] = useState<string>(initialBroadcast);
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [followUpFilter, setFollowUpFilter] = useState<"all" | "not_created" | "created">("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [page, setPage] = useState<number>(0);
+  const [selectedContactIds, setSelectedContactIds] = useState<Set<string>>(new Set());
   const reqSeqRef = useRef<number>(0);
 
   // Quick Follow-up modal state
   const [followUpUser, setFollowUpUser] = useState<ResponseReportUser | null>(null);
+  const [bulkFollowUpUsers, setBulkFollowUpUsers] = useState<ResponseReportUser[]>([]);
+  const [bulkAssignUsers, setBulkAssignUsers] = useState<ResponseReportUser[]>([]);
+  const [savingBulkAssign, setSavingBulkAssign] = useState(false);
   const [pipelines, setPipelines] = useState<
     Array<{ id: string; name: string; stages: Array<{ id: string; name: string }> }>
   >([]);
@@ -98,18 +127,21 @@ export default function ReportsPage() {
   const [fuPipelineId, setFuPipelineId] = useState("");
   const [fuStageId, setFuStageId] = useState("");
   const [fuAssigneeId, setFuAssigneeId] = useState("");
+  const [fuAssignMode, setFuAssignMode] = useState<"single" | "split">("single");
+  const [fuSplitMemberIds, setFuSplitMemberIds] = useState<string[]>([]);
   const [fuDueDate, setFuDueDate] = useState("");
   const [fuNotes, setFuNotes] = useState("");
   const [savingFu, setSavingFu] = useState(false);
 
   const fetchReport = useCallback(
-    async (tpl: string, range: string) => {
+    async (tpl: string, range: string, bId = "") => {
       const seq = ++reqSeqRef.current;
       setLoading(true);
       setError(null);
       try {
         const params = new URLSearchParams({ days: range });
         if (tpl) params.set("template", tpl);
+        if (bId) params.set("broadcast", bId);
         const res = await fetch(`/api/reports/responses?${params.toString()}`);
         const json = await res.json();
         if (!res.ok) {
@@ -135,16 +167,21 @@ export default function ReportsPage() {
   );
 
   useEffect(() => {
-    void fetchReport("", "7");
-  }, [fetchReport]);
+    void fetchReport(initialTemplate, initialDays, initialBroadcast);
+  }, [fetchReport, initialTemplate, initialDays, initialBroadcast]);
 
-  const openFollowUpModal = async (u: ResponseReportUser) => {
-    setFollowUpUser(u);
+  const ensureFollowUpOptionsLoaded = async () => {
     const today = new Date();
     const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
     setFuDueDate(todayIso);
-    setFuNotes(u.lastSelection || u.followUpChoice || "");
-    setFuAssigneeId(profile?.id ?? "");
+    const activeBroadcast = (data?.broadcasts ?? []).find(
+      (b) => b.id === (broadcastId || data?.selectedBroadcastId),
+    );
+    const defaultAssignee =
+      accountRole === "agent"
+        ? (profile?.id ?? "")
+        : (activeBroadcast?.assignedTo ?? profile?.id ?? "");
+    setFuAssigneeId(defaultAssignee);
 
     if (pipelines.length === 0) {
       const [{ data: pRows }, { data: sRows }, { data: mRows }] = await Promise.all([
@@ -168,51 +205,168 @@ export default function ReportsPage() {
         setFuPipelineId(loaded[0].id);
         setFuStageId(loaded[0].stages[0]?.id ?? "");
       }
-      setMembers(
-        (mRows ?? []).map((m) => ({
-          id: m.id as string,
-          label: (m.full_name as string | null) || (m.email as string | null) || "Member",
-        })),
+      const loadedMembers = (mRows ?? []).map((m) => ({
+        id: m.id as string,
+        label: (m.full_name as string | null) || (m.email as string | null) || "Member",
+      }));
+      setMembers(loadedMembers);
+      setFuSplitMemberIds(loadedMembers.map((m) => m.id));
+    }
+  };
+
+  const openFollowUpModal = async (u: ResponseReportUser) => {
+    setBulkFollowUpUsers([]);
+    setFollowUpUser(u);
+    setFuAssignMode("single");
+    setFuNotes(u.lastSelection || u.followUpChoice || "");
+    await ensureFollowUpOptionsLoaded();
+  };
+
+  const openBulkFollowUpModal = async (users: ResponseReportUser[]) => {
+    if (users.length === 0) return;
+    setFollowUpUser(null);
+    setBulkAssignUsers([]);
+    setBulkFollowUpUsers(users);
+    setFuAssignMode("single");
+    setFuNotes("");
+    await ensureFollowUpOptionsLoaded();
+  };
+
+  const openBulkAssignModal = async (users: ResponseReportUser[]) => {
+    if (users.length === 0) return;
+    setFollowUpUser(null);
+    setBulkFollowUpUsers([]);
+    setBulkAssignUsers(users);
+    setFuAssignMode("single");
+    await ensureFollowUpOptionsLoaded();
+  };
+
+  const handleBulkAssignOnly = async () => {
+    if (bulkAssignUsers.length === 0 || !accountId) return;
+    setSavingBulkAssign(true);
+    try {
+      const contactIds = Array.from(
+        new Set(bulkAssignUsers.map((u) => u.contactId)),
       );
+      const { data: openDeals, error: fetchErr } = await supabase
+        .from("deals")
+        .select("id, contact_id")
+        .eq("account_id", accountId)
+        .in("contact_id", contactIds)
+        .neq("status", "won")
+        .neq("status", "lost")
+        .order("created_at", { ascending: false });
+      if (fetchErr) throw fetchErr;
+
+      const dealsList = (openDeals ?? []) as Array<{ id: string; contact_id: string }>;
+      if (dealsList.length === 0) {
+        toast.info(
+          "No open Follow-up deals found for selected leads — use Add to Follow up first.",
+        );
+        setSavingBulkAssign(false);
+        return;
+      }
+
+      if (fuAssignMode === "split" && fuSplitMemberIds.length > 0) {
+        await Promise.all(
+          dealsList.map((d, idx) =>
+            supabase
+              .from("deals")
+              .update({
+                assigned_to: fuSplitMemberIds[idx % fuSplitMemberIds.length],
+              })
+              .eq("id", d.id),
+          ),
+        );
+      } else {
+        const target = fuAssigneeId || null;
+        for (let i = 0; i < dealsList.length; i += 100) {
+          const { error: upErr } = await supabase
+            .from("deals")
+            .update({ assigned_to: target })
+            .in(
+              "id",
+              dealsList.slice(i, i + 100).map((d) => d.id),
+            );
+          if (upErr) throw upErr;
+        }
+      }
+
+      toast.success(`Assigned ${dealsList.length} follow-up deals`);
+      setBulkAssignUsers([]);
+      setSelectedContactIds(new Set());
+      void fetchReport(template, days, broadcastId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to assign");
+    } finally {
+      setSavingBulkAssign(false);
     }
   };
 
   const handleSaveFollowUp = async () => {
-    if (!followUpUser || !accountId || !user?.id || !fuPipelineId || !fuStageId) return;
+    const targets =
+      bulkFollowUpUsers.length > 0
+        ? bulkFollowUpUsers
+        : followUpUser
+          ? [followUpUser]
+          : [];
+    if (targets.length === 0 || !accountId || !user?.id || !fuPipelineId || !fuStageId) return;
     setSavingFu(true);
     try {
       const selectedPipe = pipelines.find((p) => p.id === fuPipelineId);
       const selectedStage = selectedPipe?.stages.find((s) => s.id === fuStageId);
-
       const templateLabel = data?.selectedTemplate || template;
-      const { error: insertErr } = await supabase.from("deals").insert({
+
+      const rowsToInsert = targets.map((tUser, idx) => ({
         account_id: accountId,
         user_id: user.id,
         pipeline_id: fuPipelineId,
         stage_id: fuStageId,
-        contact_id: followUpUser.contactId,
-        conversation_id: followUpUser.conversationId,
+        contact_id: tUser.contactId,
+        conversation_id: tUser.conversationId,
         title: templateLabel
-          ? `${followUpUser.name} (${templateLabel})`
-          : `${followUpUser.name} - Follow up`,
+          ? `${tUser.name} (${templateLabel})`
+          : `${tUser.name} - Follow up`,
         value: 0,
-        notes: fuNotes.trim() || null,
+        notes:
+          fuNotes.trim() ||
+          tUser.lastSelection ||
+          tUser.followUpChoice ||
+          null,
         expected_close_date: fuDueDate || null,
-        assigned_to: fuAssigneeId || null,
+        assigned_to:
+          fuAssignMode === "split" && fuSplitMemberIds.length > 0
+            ? fuSplitMemberIds[idx % fuSplitMemberIds.length]
+            : fuAssigneeId || null,
         status: "open",
-      });
-      if (insertErr) throw insertErr;
+      }));
 
-      if (selectedStage?.name) {
-        await supabase
-          .from("contacts")
-          .update({ follow_up: selectedStage.name })
-          .eq("id", followUpUser.contactId);
+      for (let i = 0; i < rowsToInsert.length; i += 100) {
+        const { error: insertErr } = await supabase
+          .from("deals")
+          .insert(rowsToInsert.slice(i, i + 100));
+        if (insertErr) throw insertErr;
       }
 
-      toast.success(`Added ${followUpUser.name} to Follow up`);
+      if (selectedStage?.name) {
+        const contactIds = Array.from(new Set(targets.map((tUser) => tUser.contactId)));
+        for (let i = 0; i < contactIds.length; i += 100) {
+          await supabase
+            .from("contacts")
+            .update({ follow_up: selectedStage.name })
+            .in("id", contactIds.slice(i, i + 100));
+        }
+      }
+
+      toast.success(
+        targets.length === 1
+          ? `Added ${targets[0].name} to Follow up`
+          : `Added ${targets.length} leads to Follow up`,
+      );
       setFollowUpUser(null);
-      void fetchReport(template, days);
+      setBulkFollowUpUsers([]);
+      setSelectedContactIds(new Set());
+      void fetchReport(template, days, broadcastId);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create follow up");
     } finally {
@@ -266,6 +420,7 @@ export default function ReportsPage() {
 
   const filteredUsers = useMemo(() => {
     const list = activeEntry?.card.users ?? [];
+    const q = searchQuery.trim().toLowerCase();
     return list.filter((u) => {
       if (tagFilter === "__none__" && u.tags.length > 0) return false;
       if (tagFilter !== "all" && tagFilter !== "__none__" && !u.tags.includes(tagFilter)) {
@@ -273,9 +428,33 @@ export default function ReportsPage() {
       }
       if (followUpFilter === "not_created" && Boolean(u.followUpStage)) return false;
       if (followUpFilter === "created" && !u.followUpStage) return false;
+      if (
+        q &&
+        !u.name.toLowerCase().includes(q) &&
+        !u.phone.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [activeEntry, tagFilter, followUpFilter]);
+  }, [activeEntry, tagFilter, followUpFilter, searchQuery]);
+
+  const PAGE_SIZE = 25;
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedUsers = useMemo(
+    () =>
+      filteredUsers.slice(
+        safePage * PAGE_SIZE,
+        safePage * PAGE_SIZE + PAGE_SIZE,
+      ),
+    [filteredUsers, safePage],
+  );
+
+  const selectedUsersList = useMemo(
+    () => filteredUsers.filter((u) => selectedContactIds.has(u.contactId)),
+    [filteredUsers, selectedContactIds],
+  );
 
   const handleExportFull = () => {
     if (!data) return;
@@ -363,7 +542,8 @@ export default function ReportsPage() {
               const nextTpl = e.target.value;
               setSelectedKey(null);
               setTemplate(nextTpl);
-              void fetchReport(nextTpl, days);
+              setBroadcastId("");
+              void fetchReport(nextTpl, days, "");
             }}
             className="h-9 max-w-[220px] rounded-md border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
           >
@@ -379,12 +559,49 @@ export default function ReportsPage() {
           </select>
 
           <select
+            aria-label="Broadcast"
+            value={broadcastId}
+            onChange={(e) => {
+              const nextBroadcast = e.target.value;
+              setSelectedKey(null);
+              setBroadcastId(nextBroadcast);
+              void fetchReport(template, days, nextBroadcast);
+            }}
+            className="h-9 max-w-[200px] rounded-md border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+          >
+            <option value="">All broadcasts</option>
+            {(data?.broadcasts ?? []).map((b) => {
+              const dt = new Date(b.createdAt);
+              const datePart = Number.isNaN(dt.getTime())
+                ? ""
+                : dt.toLocaleDateString(undefined, {
+                    day: "2-digit",
+                    month: "short",
+                  });
+              const meta = [
+                datePart,
+                typeof b.sentCount === "number" && b.sentCount > 0
+                  ? `${b.sentCount} sent`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                  {meta ? ` (${meta})` : ""}
+                </option>
+              );
+            })}
+          </select>
+
+          <select
             aria-label="Date range"
             value={days}
             onChange={(e) => {
               const nextDays = e.target.value;
               setDays(nextDays);
-              void fetchReport(template, nextDays);
+              void fetchReport(template, nextDays, broadcastId);
             }}
             className="h-9 rounded-md border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
           >
@@ -396,7 +613,7 @@ export default function ReportsPage() {
 
           <button
             type="button"
-            onClick={() => fetchReport(template, days)}
+            onClick={() => fetchReport(template, days, broadcastId)}
             disabled={loading}
             aria-label="Refresh"
             title="Refresh"
@@ -609,10 +826,27 @@ export default function ReportsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setPage(0);
+                      }}
+                      placeholder="Search name or phone..."
+                      className="h-8 w-44 rounded-md border border-border bg-background pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                  </div>
+
                   <select
                     aria-label="Filter by tag"
                     value={tagFilter}
-                    onChange={(e) => setTagFilter(e.target.value)}
+                    onChange={(e) => {
+                      setTagFilter(e.target.value);
+                      setPage(0);
+                    }}
                     className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                   >
                     <option value="all">All tags</option>
@@ -627,11 +861,12 @@ export default function ReportsPage() {
                   <select
                     aria-label="Filter by follow up"
                     value={followUpFilter}
-                    onChange={(e) =>
+                    onChange={(e) => {
                       setFollowUpFilter(
                         e.target.value as "all" | "not_created" | "created",
-                      )
-                    }
+                      );
+                      setPage(0);
+                    }}
                     className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                   >
                     <option value="all">All follow ups</option>
@@ -650,10 +885,74 @@ export default function ReportsPage() {
                 </div>
               </div>
 
+              {canCreateDeals && selectedUsersList.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-primary/5 px-4 py-2.5">
+                  <span className="text-xs font-medium text-foreground">
+                    {selectedUsersList.length} selected
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => setSelectedContactIds(new Set())}
+                    >
+                      Clear
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-3 text-xs"
+                      onClick={() => void openBulkFollowUpModal(selectedUsersList)}
+                    >
+                      <Plus className="mr-1 h-3 w-3" />
+                      Add {selectedUsersList.length} to Follow up
+                    </Button>
+                    {canEditSettings && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-7 px-3 text-xs"
+                        onClick={() => void openBulkAssignModal(selectedUsersList)}
+                      >
+                        <UserPlus className="mr-1 h-3 w-3" />
+                        Bulk Assign ({selectedUsersList.length})
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-border text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                      {canCreateDeals && (
+                        <th className="w-10 px-4 py-3">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all on page"
+                            checked={
+                              pagedUsers.length > 0 &&
+                              pagedUsers.every((u) =>
+                                selectedContactIds.has(u.contactId),
+                              )
+                            }
+                            onChange={(e) => {
+                              const next = new Set(selectedContactIds);
+                              if (e.target.checked) {
+                                for (const u of pagedUsers) next.add(u.contactId);
+                              } else {
+                                for (const u of pagedUsers) next.delete(u.contactId);
+                              }
+                              setSelectedContactIds(next);
+                            }}
+                            className="h-3.5 w-3.5 rounded border-border accent-primary"
+                          />
+                        </th>
+                      )}
                       <th className="px-4 py-3">Name</th>
                       <th className="px-4 py-3">Phone</th>
                       <th className="px-4 py-3">Automation</th>
@@ -664,21 +963,37 @@ export default function ReportsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {filteredUsers.length === 0 ? (
+                    {pagedUsers.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={7}
+                          colSpan={canCreateDeals ? 8 : 7}
                           className="px-4 py-8 text-center text-xs text-muted-foreground"
                         >
                           No leads match the selected filters.
                         </td>
                       </tr>
                     ) : (
-                      filteredUsers.map((u, idx) => (
+                      pagedUsers.map((u, idx) => (
                       <tr
                         key={`${u.contactId}-${u.clickedAt}-${idx}`}
                         className="transition-colors hover:bg-muted/40"
                       >
+                        {canCreateDeals && (
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${u.name}`}
+                              checked={selectedContactIds.has(u.contactId)}
+                              onChange={(e) => {
+                                const next = new Set(selectedContactIds);
+                                if (e.target.checked) next.add(u.contactId);
+                                else next.delete(u.contactId);
+                                setSelectedContactIds(next);
+                              }}
+                              className="h-3.5 w-3.5 rounded border-border accent-primary"
+                            />
+                          </td>
+                        )}
                         <td className="px-4 py-3 font-medium text-foreground">
                           {u.name}
                         </td>
@@ -725,46 +1040,101 @@ export default function ReportsPage() {
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          {u.followUpStage && u.followUpMatchesTemplate ? (
-                            <Link
-                              href="/follow-up"
-                              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/20"
-                            >
-                              {u.followUpPipeline ? `${u.followUpPipeline} · ` : ""}
-                              {u.followUpStage}
-                            </Link>
-                          ) : u.followUpStage ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Link
-                                href="/follow-up"
-                                title={u.followUpTitle ?? undefined}
-                                className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
-                              >
-                                Other: {u.followUpTitle || u.followUpStage}
-                              </Link>
-                              {canCreateDeals && (
-                                <button
-                                  type="button"
-                                  onClick={() => openFollowUpModal(u)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                          {(() => {
+                            const canOpenDeal =
+                              Boolean(u.followUpDealId) &&
+                              (accountRole !== "agent" ||
+                                !u.followUpAssignedToId ||
+                                u.followUpAssignedToId === profile?.id);
+                            const dealHref = u.followUpDealId
+                              ? `/follow-up?deal=${u.followUpDealId}${u.followUpPipelineId ? `&pipeline=${u.followUpPipelineId}` : ""}`
+                              : "/follow-up";
+                            const assigneeSuffix = u.followUpAssignedToName
+                              ? ` · Assigned: ${u.followUpAssignedToName}`
+                              : "";
+                            const badgeTooltip = [
+                              u.followUpTitle ? u.followUpTitle : null,
+                              u.followUpCreatedByName
+                                ? `Created by: ${u.followUpCreatedByName}`
+                                : null,
+                              u.followUpAssignedToName
+                                ? `Assigned to: ${u.followUpAssignedToName}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+
+                            if (u.followUpStage && u.followUpMatchesTemplate) {
+                              return canOpenDeal ? (
+                                <Link
+                                  href={dealHref}
+                                  title={badgeTooltip || undefined}
+                                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/20"
                                 >
-                                  <Plus className="h-3 w-3 text-primary" />
-                                  Follow up
-                                </button>
-                              )}
-                            </div>
-                          ) : canCreateDeals ? (
-                            <button
-                              type="button"
-                              onClick={() => openFollowUpModal(u)}
-                              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
-                            >
-                              <Plus className="h-3 w-3 text-primary" />
-                              Follow up
-                            </button>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          )}
+                                  {u.followUpPipeline ? `${u.followUpPipeline} · ` : ""}
+                                  {u.followUpStage}
+                                  {assigneeSuffix}
+                                </Link>
+                              ) : (
+                                <span
+                                  title={badgeTooltip || `Assigned to ${u.followUpAssignedToName || "another agent"}`}
+                                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400"
+                                >
+                                  {u.followUpPipeline ? `${u.followUpPipeline} · ` : ""}
+                                  {u.followUpStage}
+                                  {assigneeSuffix}
+                                </span>
+                              );
+                            }
+
+                            if (u.followUpStage) {
+                              return (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {canOpenDeal ? (
+                                    <Link
+                                      href={dealHref}
+                                      title={badgeTooltip || u.followUpTitle || undefined}
+                                      className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400 hover:bg-amber-500/20"
+                                    >
+                                      Other: {u.followUpTitle || u.followUpStage}
+                                      {assigneeSuffix}
+                                    </Link>
+                                  ) : (
+                                    <span
+                                      title={badgeTooltip || `Assigned to ${u.followUpAssignedToName || "another agent"}`}
+                                      className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400"
+                                    >
+                                      Other: {u.followUpTitle || u.followUpStage}
+                                      {assigneeSuffix}
+                                    </span>
+                                  )}
+                                  {canCreateDeals && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openFollowUpModal(u)}
+                                      className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                                    >
+                                      <Plus className="h-3 w-3 text-primary" />
+                                      Follow up
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            }
+
+                            return canCreateDeals ? (
+                              <button
+                                type="button"
+                                onClick={() => openFollowUpModal(u)}
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                              >
+                                <Plus className="h-3 w-3 text-primary" />
+                                Follow up
+                              </button>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3 text-right">
                           <Link
@@ -780,21 +1150,172 @@ export default function ReportsPage() {
                   </tbody>
                 </table>
               </div>
+
+              {filteredUsers.length > PAGE_SIZE && (
+                <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                  <span>
+                    Showing {safePage * PAGE_SIZE + 1}–
+                    {Math.min((safePage + 1) * PAGE_SIZE, filteredUsers.length)}{" "}
+                    of {filteredUsers.length}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={safePage === 0}
+                      onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    >
+                      Prev
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={safePage >= totalPages - 1}
+                      onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>
       )}
 
+      {/* Bulk Assign Only Dialog */}
       <Dialog
-        open={Boolean(followUpUser)}
+        open={bulkAssignUsers.length > 0}
         onOpenChange={(open) => {
-          if (!open) setFollowUpUser(null);
+          if (!open) setBulkAssignUsers([]);
         }}
       >
         <DialogContent className="sm:max-w-md border-border bg-popover">
           <DialogHeader>
             <DialogTitle className="text-popover-foreground">
-              Add to Follow up{followUpUser ? `: ${followUpUser.name}` : ""}
+              Bulk Assign ({bulkAssignUsers.length} selected)
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <p className="text-xs text-muted-foreground">
+              Assign open Follow-up deals for the selected leads to a team member or split evenly.
+            </p>
+            <div>
+              <Label className="text-xs text-muted-foreground">Assign to</Label>
+              {bulkAssignUsers.length > 1 && (
+                <div className="mt-1 mb-1.5 inline-flex rounded-md border border-border bg-muted p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setFuAssignMode("single")}
+                    className={cn(
+                      "rounded px-2 py-0.5 transition-colors",
+                      fuAssignMode === "single"
+                        ? "bg-background text-foreground font-medium"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    One member
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFuAssignMode("split");
+                      if (fuSplitMemberIds.length === 0) {
+                        setFuSplitMemberIds(members.map((m) => m.id));
+                      }
+                    }}
+                    className={cn(
+                      "rounded px-2 py-0.5 transition-colors",
+                      fuAssignMode === "split"
+                        ? "bg-background text-foreground font-medium"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    Split evenly
+                  </button>
+                </div>
+              )}
+              {fuAssignMode === "split" && bulkAssignUsers.length > 1 ? (
+                <div className="mt-1 flex flex-wrap gap-1.5 rounded-md border border-border bg-muted p-2">
+                  {members.map((m) => {
+                    const checked = fuSplitMemberIds.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          setFuSplitMemberIds((prev) =>
+                            checked
+                              ? prev.filter((id) => id !== m.id)
+                              : [...prev, m.id],
+                          )
+                        }
+                        className={cn(
+                          "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                          checked
+                            ? "border-primary bg-primary/15 text-primary font-medium"
+                            : "border-border bg-background text-muted-foreground",
+                        )}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <select
+                  value={fuAssigneeId}
+                  onChange={(e) => setFuAssigneeId(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-md border border-border bg-muted px-2.5 text-xs text-foreground"
+                >
+                  <option value="">Unassigned</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setBulkAssignUsers([])}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void handleBulkAssignOnly()}
+              disabled={savingBulkAssign}
+            >
+              {savingBulkAssign ? "Assigning..." : "Assign"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(followUpUser) || bulkFollowUpUsers.length > 0}
+        onOpenChange={(open) => {
+          if (!open) {
+            setFollowUpUser(null);
+            setBulkFollowUpUsers([]);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md border-border bg-popover">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">
+              {bulkFollowUpUsers.length > 0
+                ? `Add ${bulkFollowUpUsers.length} leads to Follow up`
+                : `Add to Follow up${followUpUser ? `: ${followUpUser.name}` : ""}`}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
@@ -836,7 +1357,7 @@ export default function ReportsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className={canEditSettings ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3"}>
               <div>
                 <Label className="text-xs text-muted-foreground">Callback Date</Label>
                 <Input
@@ -846,21 +1367,85 @@ export default function ReportsPage() {
                   className="mt-1 h-9 bg-muted text-xs"
                 />
               </div>
-              <div>
-                <Label className="text-xs text-muted-foreground">Assign to</Label>
-                <select
-                  value={fuAssigneeId}
-                  onChange={(e) => setFuAssigneeId(e.target.value)}
-                  className="mt-1 h-9 w-full rounded-md border border-border bg-muted px-2.5 text-xs text-foreground"
-                >
-                  <option value="">Unassigned</option>
-                  {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {canEditSettings && (
+                <div>
+                  <Label className="text-xs text-muted-foreground">Assign to</Label>
+                  {bulkFollowUpUsers.length > 1 && (
+                    <div className="mt-1 mb-1.5 inline-flex rounded-md border border-border bg-muted p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setFuAssignMode("single")}
+                        className={cn(
+                          "rounded px-2 py-0.5 transition-colors",
+                          fuAssignMode === "single"
+                            ? "bg-background text-foreground font-medium"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        One member
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFuAssignMode("split");
+                          if (fuSplitMemberIds.length === 0) {
+                            setFuSplitMemberIds(members.map((m) => m.id));
+                          }
+                        }}
+                        className={cn(
+                          "rounded px-2 py-0.5 transition-colors",
+                          fuAssignMode === "split"
+                            ? "bg-background text-foreground font-medium"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        Split evenly
+                      </button>
+                    </div>
+                  )}
+                  {fuAssignMode === "split" && bulkFollowUpUsers.length > 1 ? (
+                    <div className="mt-1 flex flex-wrap gap-1.5 rounded-md border border-border bg-muted p-2">
+                      {members.map((m) => {
+                        const checked = fuSplitMemberIds.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setFuSplitMemberIds((prev) =>
+                                checked
+                                  ? prev.filter((id) => id !== m.id)
+                                  : [...prev, m.id],
+                              )
+                            }
+                            className={cn(
+                              "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                              checked
+                                ? "border-primary bg-primary/15 text-primary font-medium"
+                                : "border-border bg-background text-muted-foreground",
+                            )}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <select
+                      value={fuAssigneeId}
+                      onChange={(e) => setFuAssigneeId(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-md border border-border bg-muted px-2.5 text-xs text-foreground"
+                    >
+                      <option value="">Unassigned</option>
+                      {members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>

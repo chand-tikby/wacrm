@@ -1,5 +1,13 @@
 import { NextResponse } from 'next/server'
+import { createClient as createSupabaseAdminClient } from '@supabase/supabase-js'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
+
+function getDealsReaderClient(fallback: Awaited<ReturnType<typeof requireRole>>['supabase']) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !key) return fallback
+  return createSupabaseAdminClient(url, key)
+}
 
 export interface ResponseReportUser {
   contactId: string
@@ -15,6 +23,11 @@ export interface ResponseReportUser {
   followUpPipeline?: string | null
   followUpTitle?: string | null
   followUpMatchesTemplate?: boolean
+  followUpDealId?: string | null
+  followUpPipelineId?: string | null
+  followUpAssignedToId?: string | null
+  followUpAssignedToName?: string | null
+  followUpCreatedByName?: string | null
 }
 
 export interface ResponseReportCard {
@@ -40,6 +53,31 @@ function getSinceIso(daysParam: string | null): string | null {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
 }
 
+/**
+ * Run a Supabase `.in(col, ids)` query in chunks of 150 IDs so 600+
+ * contacts/conversations never exceed PostgREST's URL length limit.
+ */
+async function fetchInChunks<T>(
+  ids: string[],
+  fetcher: (
+    chunk: string[],
+  ) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  chunkSize = 150,
+): Promise<T[]> {
+  if (ids.length === 0) return []
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    chunks.push(ids.slice(i, i + chunkSize))
+  }
+  const results = await Promise.all(chunks.map((c) => fetcher(c)))
+  const out: T[] = []
+  for (const res of results) {
+    if (res.error) throw res.error
+    if (res.data) out.push(...res.data)
+  }
+  return out
+}
+
 function inferTone(label: string): 'primary' | 'danger' | 'neutral' {
   const lower = label.toLowerCase()
   if (
@@ -59,6 +97,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url)
     const templateParam = url.searchParams.get('template')?.trim() || ''
     const daysParam = url.searchParams.get('days')?.trim() || '7'
+    const broadcastParam = url.searchParams.get('broadcast')?.trim() || ''
     const sinceIso = getSinceIso(daysParam)
 
     // 1. Load available templates for the selector (and if templateParam is
@@ -76,7 +115,7 @@ export async function GET(request: Request) {
       sentNamesQuery = sentNamesQuery.gte('created_at', sinceIso)
     }
 
-    const buildSendsQueries = (tplName: string) => {
+    const buildSendsQueries = (tplName: string, bId: string) => {
       let sendsQuery = supabase
         .from('messages')
         .select(
@@ -101,6 +140,10 @@ export async function GET(request: Request) {
         .eq('broadcasts.template_name', tplName)
         .in('status', ['sent', 'delivered', 'read', 'replied'])
 
+      if (bId) {
+        broadcastRecipientsQuery = broadcastRecipientsQuery.eq('broadcast_id', bId)
+      }
+
       if (sinceIso) {
         broadcastRecipientsQuery = broadcastRecipientsQuery.gte(
           'created_at',
@@ -108,11 +151,14 @@ export async function GET(request: Request) {
         )
       }
 
-      return [sendsQuery, broadcastRecipientsQuery] as const
+      return [
+        bId ? Promise.resolve({ data: [], error: null }) : sendsQuery,
+        broadcastRecipientsQuery,
+      ] as const
     }
 
     const prefetchedQueries = templateParam
-      ? buildSendsQueries(templateParam)
+      ? buildSendsQueries(templateParam, broadcastParam)
       : null
 
     const [
@@ -130,9 +176,10 @@ export async function GET(request: Request) {
       sentNamesQuery,
       supabase
         .from('broadcasts')
-        .select('template_name')
+        .select('id, name, template_name, status, sent_count, audience_filter, created_at')
         .eq('account_id', accountId)
         .not('template_name', 'is', null)
+        .order('created_at', { ascending: false })
         .limit(200),
       prefetchedQueries
         ? prefetchedQueries[0]
@@ -162,10 +209,41 @@ export async function GET(request: Request) {
         ? templateParam
         : allTemplates[0] ?? ''
 
+    const broadcastsForTemplate = (broadcastNameRows ?? [])
+      .filter((row) => {
+        if (row.template_name !== selectedTemplate) return false
+        const status = (row.status as string | null) ?? ''
+        const sentCount = Number(row.sent_count ?? 0)
+        if (status === 'draft' && sentCount === 0) return false
+        if (sentCount === 0 && status !== 'sending' && status !== 'completed') return false
+        if (sinceIso && (row.created_at as string) < sinceIso) return false
+        return true
+      })
+      .map((row) => {
+        const filterObj = row.audience_filter as {
+          assignedTo?: string | null
+        } | null
+        return {
+          id: row.id as string,
+          name: (row.name as string | null) || 'Untitled broadcast',
+          sentCount: Number(row.sent_count ?? 0),
+          assignedTo: filterObj?.assignedTo ?? null,
+          createdAt: row.created_at as string,
+        }
+      })
+
+    const selectedBroadcastId =
+      broadcastParam &&
+      broadcastsForTemplate.some((b) => b.id === broadcastParam)
+        ? broadcastParam
+        : ''
+
     if (!selectedTemplate) {
       return NextResponse.json({
         templates: [],
         selectedTemplate: '',
+        broadcasts: [],
+        selectedBroadcastId: '',
         days: daysParam,
         summary: {
           templateSent: 0,
@@ -195,8 +273,12 @@ export async function GET(request: Request) {
     let broadcastRows = prefetchedBrRes.data
     let brErr = prefetchedBrRes.error
 
-    if (!prefetchedQueries || selectedTemplate !== templateParam) {
-      const [sq, bq] = buildSendsQueries(selectedTemplate)
+    if (
+      !prefetchedQueries ||
+      selectedTemplate !== templateParam ||
+      selectedBroadcastId !== broadcastParam
+    ) {
+      const [sq, bq] = buildSendsQueries(selectedTemplate, selectedBroadcastId)
       const [sRes, bRes] = await Promise.all([sq, bq])
       sendRows = sRes.data
       sendsErr = sRes.error
@@ -215,6 +297,8 @@ export async function GET(request: Request) {
       return NextResponse.json({
         templates: allTemplates,
         selectedTemplate,
+        broadcasts: broadcastsForTemplate,
+        selectedBroadcastId,
         days: daysParam,
         summary: {
           templateSent: 0,
@@ -235,13 +319,15 @@ export async function GET(request: Request) {
     )
     const convByContact = new Map<string, string>()
     if (broadcastContactIds.length > 0) {
-      const { data: convRows } = await supabase
-        .from('conversations')
-        .select('id, contact_id')
-        .eq('account_id', accountId)
-        .in('contact_id', broadcastContactIds)
+      const convRows = await fetchInChunks(broadcastContactIds, (chunk) =>
+        supabase
+          .from('conversations')
+          .select('id, contact_id')
+          .eq('account_id', accountId)
+          .in('contact_id', chunk),
+      )
 
-      for (const c of convRows ?? []) {
+      for (const c of convRows) {
         convByContact.set(c.contact_id as string, c.id as string)
       }
     }
@@ -306,47 +392,40 @@ export async function GET(request: Request) {
 
     // 3. Load ALL outbound template sends AND interactive messages in parallel
     const participContactIds = Array.from(new Set(contactByConv.values()))
-    let convMessagesQuery = supabase
-      .from('messages')
-      .select(
-        'id, conversation_id, sender_type, content_type, content_text, interactive_reply_id, reply_to_message_id, created_at',
-      )
-      .in('conversation_id', conversationIds)
-      .eq('content_type', 'interactive')
-      .order('created_at', { ascending: true })
-
-    if (sinceIso) {
-      convMessagesQuery = convMessagesQuery.gte('created_at', sinceIso)
-    }
-
-    const [
-      { data: allConvTemplates, error: tplHistErr },
-      { data: allBroadcastHistory, error: brHistErr },
-      { data: convMessages, error: msgErr },
-    ] = await Promise.all([
-      supabase
-        .from('messages')
-        .select('id, conversation_id, template_name, created_at')
-        .in('conversation_id', conversationIds)
-        .eq('sender_type', 'agent')
-        .eq('content_type', 'template')
-        .order('created_at', { ascending: true }),
-      participContactIds.length > 0
-        ? supabase
+    const [allConvTemplates, allBroadcastHistory, convMessages] =
+      await Promise.all([
+        fetchInChunks(conversationIds, (chunk) =>
+          supabase
+            .from('messages')
+            .select('id, conversation_id, template_name, created_at')
+            .in('conversation_id', chunk)
+            .eq('sender_type', 'agent')
+            .eq('content_type', 'template')
+            .order('created_at', { ascending: true }),
+        ),
+        fetchInChunks(participContactIds, (chunk) =>
+          supabase
             .from('broadcast_recipients')
             .select(
               'id, contact_id, sent_at, created_at, status, broadcasts!inner(account_id, template_name)',
             )
             .eq('broadcasts.account_id', accountId)
-            .in('contact_id', participContactIds)
-            .in('status', ['sent', 'delivered', 'read', 'replied'])
-        : Promise.resolve({ data: [], error: null }),
-      convMessagesQuery,
-    ])
-
-    if (tplHistErr) throw tplHistErr
-    if (brHistErr) throw brHistErr
-    if (msgErr) throw msgErr
+            .in('contact_id', chunk)
+            .in('status', ['sent', 'delivered', 'read', 'replied']),
+        ),
+        fetchInChunks(conversationIds, (chunk) => {
+          let q = supabase
+            .from('messages')
+            .select(
+              'id, conversation_id, sender_type, content_type, content_text, interactive_reply_id, reply_to_message_id, created_at',
+            )
+            .in('conversation_id', chunk)
+            .eq('content_type', 'interactive')
+            .order('created_at', { ascending: true })
+          if (sinceIso) q = q.gte('created_at', sinceIso)
+          return q
+        }),
+      ])
 
     const templateNameByMsgId = new Map<string, string>()
     const templateTimelineByConv = new Map<
@@ -480,57 +559,78 @@ export async function GET(request: Request) {
     const dealByContact = new Map<
       string,
       {
+        dealId: string | null
+        pipelineId: string | null
         stageName: string | null
         pipelineName: string | null
         title: string | null
         matchesTemplate: boolean
+        assignedToId: string | null
+        assignedToName: string | null
+        createdByUserId: string | null
       }
     >()
 
     if (contactIds.length > 0) {
+      // Use service-role reader (strictly scoped by account_id) so agents
+      // viewing Template responses can still see when another agent already
+      // created a follow-up for a contact, avoiding duplicate calls.
+      const dealsClient = getDealsReaderClient(supabase)
       const [
-        { data: contactRows },
-        { data: tagRows },
-        { data: pendingExecRows },
-        { data: logRows },
-        { data: flowRunRows },
-        { data: dealRows },
+        contactRows,
+        tagRows,
+        pendingExecRows,
+        logRows,
+        flowRunRows,
+        dealRows,
       ] = await Promise.all([
-        supabase
-          .from('contacts')
-          .select('id, name, phone')
-          .eq('account_id', accountId)
-          .in('id', contactIds),
-        supabase
-          .from('contact_tags')
-          .select('contact_id, tags(name)')
-          .in('contact_id', contactIds),
-        supabase
-          .from('automation_pending_executions')
-          .select('contact_id')
-          .eq('account_id', accountId)
-          .in('status', ['pending', 'awaiting_reply'])
-          .in('contact_id', contactIds),
-        supabase
-          .from('automation_logs')
-          .select('contact_id, status, created_at')
-          .eq('account_id', accountId)
-          .in('contact_id', contactIds)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('flow_runs')
-          .select('contact_id, status, started_at, ended_at')
-          .eq('account_id', accountId)
-          .in('contact_id', contactIds)
-          .order('started_at', { ascending: false }),
-        supabase
-          .from('deals')
-          .select('contact_id, title, status, pipeline_stages(name), pipelines(name)')
-          .eq('account_id', accountId)
-          .in('contact_id', contactIds)
-          .neq('status', 'won')
-          .neq('status', 'lost')
-          .order('created_at', { ascending: false }),
+        fetchInChunks(contactIds, (chunk) =>
+          supabase
+            .from('contacts')
+            .select('id, name, phone')
+            .eq('account_id', accountId)
+            .in('id', chunk),
+        ),
+        fetchInChunks(contactIds, (chunk) =>
+          supabase
+            .from('contact_tags')
+            .select('contact_id, tags(name)')
+            .in('contact_id', chunk),
+        ),
+        fetchInChunks(contactIds, (chunk) =>
+          supabase
+            .from('automation_pending_executions')
+            .select('contact_id')
+            .eq('account_id', accountId)
+            .in('status', ['pending', 'awaiting_reply'])
+            .in('contact_id', chunk),
+        ),
+        fetchInChunks(contactIds, (chunk) =>
+          supabase
+            .from('automation_logs')
+            .select('contact_id, status, created_at')
+            .eq('account_id', accountId)
+            .in('contact_id', chunk)
+            .order('created_at', { ascending: false }),
+        ),
+        fetchInChunks(contactIds, (chunk) =>
+          supabase
+            .from('flow_runs')
+            .select('contact_id, status, started_at, ended_at')
+            .eq('account_id', accountId)
+            .in('contact_id', chunk)
+            .order('started_at', { ascending: false }),
+        ),
+        fetchInChunks(contactIds, (chunk) =>
+          dealsClient
+            .from('deals')
+            .select('id, pipeline_id, contact_id, user_id, title, status, assigned_to, pipeline_stages(name), pipelines(name), assignee:profiles!deals_assigned_to_fkey(full_name)')
+            .eq('account_id', accountId)
+            .in('contact_id', chunk)
+            .neq('status', 'won')
+            .neq('status', 'lost')
+            .order('created_at', { ascending: false }),
+        ),
       ])
 
       for (const c of contactRows ?? []) {
@@ -592,12 +692,48 @@ export async function GET(request: Request) {
         if (existing && (existing.matchesTemplate || !matches)) continue
         const stObj = d.pipeline_stages as unknown as { name?: string } | null
         const plObj = d.pipelines as unknown as { name?: string } | null
+        const assigneeObj = d.assignee as unknown as { full_name?: string | null } | null
         dealByContact.set(cid, {
+          dealId: (d.id as string | null) ?? null,
+          pipelineId: (d.pipeline_id as string | null) ?? null,
           stageName: stObj?.name ?? null,
           pipelineName: plObj?.name ?? null,
           title: dealTitle,
           matchesTemplate: matches,
+          assignedToId: (d.assigned_to as string | null) ?? null,
+          assignedToName: assigneeObj?.full_name ?? null,
+          createdByUserId: (d.user_id as string | null) ?? null,
         })
+      }
+
+      // Resolve creator names from deals.user_id -> profiles.user_id
+      const creatorUserIds = Array.from(
+        new Set(
+          Array.from(dealByContact.values())
+            .map((d) => d.createdByUserId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      )
+      const creatorNameByUserId = new Map<string, string>()
+      if (creatorUserIds.length > 0) {
+        const { data: creatorProfiles } = await dealsClient
+          .from('profiles')
+          .select('user_id, full_name')
+          .eq('account_id', accountId)
+          .in('user_id', creatorUserIds)
+        for (const p of creatorProfiles ?? []) {
+          const uid = p.user_id as string | null
+          const fname = p.full_name as string | null
+          if (uid && fname) creatorNameByUserId.set(uid, fname)
+        }
+      }
+      for (const [cid, info] of dealByContact.entries()) {
+        if (info.createdByUserId) {
+          dealByContact.set(cid, {
+            ...info,
+            createdByUserId: creatorNameByUserId.get(info.createdByUserId) ?? null,
+          })
+        }
       }
     }
 
@@ -661,6 +797,11 @@ export async function GET(request: Request) {
         followUpPipeline: dealInfo?.pipelineName ?? null,
         followUpTitle: dealInfo?.title ?? null,
         followUpMatchesTemplate: dealInfo?.matchesTemplate ?? false,
+        followUpDealId: dealInfo?.dealId ?? null,
+        followUpPipelineId: dealInfo?.pipelineId ?? null,
+        followUpAssignedToId: dealInfo?.assignedToId ?? null,
+        followUpAssignedToName: dealInfo?.assignedToName ?? null,
+        followUpCreatedByName: dealInfo?.createdByUserId ?? null,
       }
 
       const isReplyToAgentInteractive =
@@ -851,6 +992,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       templates: allTemplates,
       selectedTemplate,
+      broadcasts: broadcastsForTemplate,
+      selectedBroadcastId,
       days: daysParam,
       summary: {
         templateSent,

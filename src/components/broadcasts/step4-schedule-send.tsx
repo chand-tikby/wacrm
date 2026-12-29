@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { countAudience, type AudienceConfig } from '@/lib/broadcast-audience';
 import { phoneCountryOptions } from '@/lib/contacts/phone-country';
 import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/hooks/use-auth';
 import { MessageTemplate } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,6 +23,8 @@ import { useLocale, useTranslations } from 'next-intl';
 interface Step4Props {
   name: string;
   onNameChange: (name: string) => void;
+  assignedTo?: string;
+  onAssignedToChange?: (assignedTo: string) => void;
   template: MessageTemplate;
   audience: AudienceConfig;
   onSend: () => void;
@@ -34,6 +37,8 @@ interface Step4Props {
 export function Step4ScheduleSend({
   name,
   onNameChange,
+  assignedTo = '',
+  onAssignedToChange,
   template,
   audience,
   onSend,
@@ -44,9 +49,37 @@ export function Step4ScheduleSend({
 }: Step4Props) {
   const t = useTranslations('Broadcasts.wizard');
   const locale = useLocale();
+  const { accountId, accountRole, profile } = useAuth();
   const [showConfirm, setShowConfirm] = useState(false);
   const [estimatedReach, setEstimatedReach] = useState<number>(0);
   const [loadingReach, setLoadingReach] = useState(true);
+  const [members, setMembers] = useState<Array<{ id: string; label: string }>>([]);
+
+  useEffect(() => {
+    if (!accountId) return;
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from('profiles')
+        .select('id, full_name, email')
+        .eq('account_id', accountId)
+        .order('full_name');
+      if (cancelled) return;
+      const list = (data ?? []).map((m) => ({
+        id: m.id as string,
+        label: (m.full_name as string | null) || (m.email as string | null) || 'Member',
+      }));
+      setMembers(
+        accountRole === 'agent' && profile?.id
+          ? list.filter((m) => m.id === profile.id)
+          : list,
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, accountRole, profile?.id]);
 
   useEffect(() => {
     async function calculateReach() {
@@ -97,6 +130,31 @@ export function Step4ScheduleSend({
           className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
         />
       </div>
+
+      {/* Optional Default Agent Assignment */}
+      {onAssignedToChange && (
+        <div>
+          <label className="mb-1.5 block text-sm font-medium text-foreground">
+            Assign replies &amp; follow-ups to (optional)
+          </label>
+          <select
+            aria-label="Assign replies and follow-ups to"
+            value={assignedTo}
+            onChange={(e) => onAssignedToChange(e.target.value)}
+            className="h-10 w-full rounded-md border border-border bg-muted px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+          >
+            <option value="">Assign later (Unassigned)</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Automatically assigns replies and Flow follow-ups from this broadcast (unless the Flow node specifies a different agent).
+          </p>
+        </div>
+      )}
 
       {/* Summary Card */}
       <div className="rounded-xl border border-border bg-card/50 p-4 space-y-3">

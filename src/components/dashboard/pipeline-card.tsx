@@ -35,8 +35,10 @@ export function PipelineCard({
   const pipelineId = chosen && pipelines.some((p) => p.id === chosen) ? chosen : (pipelines[0]?.id ?? null)
   const stages = (data?.pipeline.stages ?? []).filter((s) => s.pipelineId === pipelineId)
   const maxValue = Math.max(1, ...stages.map((s) => s.totalValue))
+  const maxDeals = Math.max(1, ...stages.map((s) => s.dealCount))
   const openValue = stages.reduce((sum, s) => sum + s.totalValue, 0)
   const openDeals = stages.reduce((sum, s) => sum + s.dealCount, 0)
+  const hasMonetaryValue = openValue > 0
   const stats = data?.pipeline.stats.find((s) => s.pipelineId === pipelineId) ?? null
   const winRate = stats ? ratio(stats.won, stats.won + stats.lost) : null
   const pipelineName = pipelines.find((p) => p.id === pipelineId)?.name
@@ -74,23 +76,32 @@ export function PipelineCard({
           <EmptyState icon={GitBranch} title={t('empty')} hint={t('emptyHint')} className="flex-1" />
         ) : (
           <ul className="space-y-2.5">
-            {stages.map((s) => (
-              <li key={s.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-3 text-sm">
-                <div className="min-w-0">
-                  <p className="truncate text-foreground">{s.name}</p>
-                  <p className="text-xs text-muted-foreground">{t('deals', { count: s.dealCount })}</p>
-                </div>
-                <div className="h-4 rounded bg-muted">
-                  <div
-                    className="h-full rounded bg-primary"
-                    style={{ width: `${(s.totalValue / maxValue) * 100}%` }}
-                  />
-                </div>
-                <span className="text-right font-medium text-foreground tabular-nums">
-                  {formatCurrency(s.totalValue, currency)}
-                </span>
-              </li>
-            ))}
+            {stages.map((s) => {
+              const barPct = hasMonetaryValue
+                ? (s.totalValue / maxValue) * 100
+                : (s.dealCount / maxDeals) * 100
+              const sharePct =
+                openDeals > 0 ? Math.round((s.dealCount / openDeals) * 100) : 0
+              return (
+                <li key={s.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="truncate text-foreground">{s.name}</p>
+                    <p className="text-xs text-muted-foreground">{t('deals', { count: s.dealCount })}</p>
+                  </div>
+                  <div className="h-4 rounded bg-muted">
+                    <div
+                      className="h-full rounded bg-primary transition-all"
+                      style={{ width: `${barPct}%` }}
+                    />
+                  </div>
+                  <span className="text-right font-medium text-foreground tabular-nums">
+                    {hasMonetaryValue
+                      ? formatCurrency(s.totalValue, currency)
+                      : `${s.dealCount} (${sharePct}%)`}
+                  </span>
+                </li>
+              )
+            })}
           </ul>
         )}
         {data ? (
@@ -98,7 +109,11 @@ export function PipelineCard({
             <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
               <span>
                 {t('open')}{' '}
-                <b className="font-semibold text-foreground tabular-nums">{formatCurrency(openValue, currency)}</b>
+                <b className="font-semibold text-foreground tabular-nums">
+                  {hasMonetaryValue
+                    ? formatCurrency(openValue, currency)
+                    : t('deals', { count: openDeals })}
+                </b>
               </span>
               <span>
                 {t('winRate')}{' '}

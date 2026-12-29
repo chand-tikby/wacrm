@@ -45,7 +45,7 @@ export function NewConversationDialog({
   onConversationReady,
 }: NewConversationDialogProps) {
   const t = useTranslations("Inbox.newConversation");
-  const { accountId } = useAuth();
+  const { accountId, accountRole, profile } = useAuth();
 
   const [search, setSearch] = useState("");
   const [contacts, setContacts] = useState<NewConversationContact[]>([]);
@@ -63,13 +63,35 @@ export function NewConversationDialog({
     const timer = setTimeout(async () => {
       setStatus("loading");
       try {
+        const supabase = createClient();
+        let allowedIds: Set<string> | null = null;
+        if (accountRole === "agent" && profile?.id) {
+          const { data: assignedDeals } = await supabase
+            .from("deals")
+            .select("contact_id")
+            .eq("assigned_to", profile.id)
+            .not("contact_id", "is", null);
+          if (seq !== searchSeq.current) return;
+          allowedIds = new Set(
+            (assignedDeals ?? [])
+              .map((d) => d.contact_id as string | null)
+              .filter((id): id is string => Boolean(id)),
+          );
+          if (allowedIds.size === 0) {
+            setContacts([]);
+            setStatus("ready");
+            return;
+          }
+        }
         const found = await searchNewConversationContacts(
-          createClient(),
+          supabase,
           accountId,
           search,
         );
         if (seq !== searchSeq.current) return;
-        setContacts(found);
+        setContacts(
+          allowedIds ? found.filter((c) => allowedIds!.has(c.id)) : found,
+        );
         setStatus("ready");
       } catch (error) {
         if (seq !== searchSeq.current) return;
@@ -78,7 +100,7 @@ export function NewConversationDialog({
       }
     }, search ? 250 : 0);
     return () => clearTimeout(timer);
-  }, [open, accountId, search, reloadToken]);
+  }, [open, accountId, accountRole, profile?.id, search, reloadToken]);
 
   function handleOpenChange(next: boolean) {
     if (!next) {

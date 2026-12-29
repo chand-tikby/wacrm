@@ -50,6 +50,7 @@ function NewBroadcastPageInner() {
   >({});
   const [headerMediaUrl, setHeaderMediaUrl] = useState('');
   const [name, setName] = useState('');
+  const [assignedTo, setAssignedTo] = useState('');
 
   async function handleSend() {
     if (!template) return;
@@ -69,6 +70,7 @@ function NewBroadcastPageInner() {
         },
         variables,
         headerMediaUrl,
+        assignedTo: assignedTo || null,
       });
       if (interruption === 'lease_lost') toast.warning(t('toastSendTakenOver'));
       if (interruption === 'lease_error') toast.error(t('toastSendInterrupted'));
@@ -121,6 +123,7 @@ function NewBroadcastPageInner() {
         type: audience.type,
         tagIds: audience.tagIds,
         countryCode: audience.countryCode,
+        assignedTo: assignedTo || null,
       },
       status: 'draft',
       total_recipients: 0,
@@ -229,6 +232,8 @@ function NewBroadcastPageInner() {
             <Step4ScheduleSend
               name={name}
               onNameChange={setName}
+              assignedTo={assignedTo}
+              onAssignedToChange={setAssignedTo}
               template={template}
               audience={audience}
               onSend={handleSend}

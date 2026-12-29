@@ -25,6 +25,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { GatedButton } from "@/components/ui/gated-button";
 import { useCan } from "@/hooks/use-can";
+import { useAuth } from "@/hooks/use-auth";
 
 interface ConversationListProps {
   activeConversationId: string | null;
@@ -61,6 +62,7 @@ export function ConversationList({
   const t = useTranslations("Inbox.conversationList");
   const tGate = useTranslations("GatedButton");
   const canSend = useCan("send-messages");
+  const { accountRole, profile } = useAuth();
   
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
@@ -107,14 +109,40 @@ export function ConversationList({
   });
 
   useEffect(() => {
+    if (accountRole === "agent" && !profile?.id) return;
     const supabase = createClient();
     let cancelled = false;
 
     (async () => {
-      const { data, error } = await supabase
+      let query = supabase
         .from("conversations")
         .select(CONVERSATION_SELECT)
         .order("last_message_at", { ascending: false });
+
+      if (accountRole === "agent" && profile?.id) {
+        const { data: assignedDeals } = await supabase
+          .from("deals")
+          .select("contact_id")
+          .eq("assigned_to", profile.id)
+          .not("contact_id", "is", null);
+
+        if (cancelled) return;
+        const contactIds = Array.from(
+          new Set(
+            (assignedDeals ?? [])
+              .map((d) => d.contact_id as string | null)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
+        if (contactIds.length === 0) {
+          onConversationsLoadedRef.current([]);
+          setLoading(false);
+          return;
+        }
+        query = query.in("contact_id", contactIds);
+      }
+
+      const { data, error } = await query;
 
       if (cancelled) return;
 
@@ -140,7 +168,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken]);
+  }, [resyncToken, accountRole, profile?.id]);
 
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
