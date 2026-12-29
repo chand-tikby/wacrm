@@ -18,6 +18,7 @@ import {
 export interface TodayCallLogItem {
   id: string;
   contact_id: string;
+  deal_id?: string | null;
   contact_name: string;
   contact_phone: string;
   conversation_id: string | null;
@@ -380,6 +381,7 @@ export function CallbacksTable({
               <thead className="border-b border-border bg-muted/40 text-xs uppercase text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3 font-medium">Contact</th>
+                  <th className="px-4 py-3 font-medium">Follow-up card</th>
                   <th className="px-4 py-3 font-medium">What was discussed</th>
                   <th className="px-4 py-3 font-medium">Logged by</th>
                   <th className="px-4 py-3 font-medium">Time</th>
@@ -395,6 +397,15 @@ export function CallbacksTable({
                     undefined,
                     { hour: "2-digit", minute: "2-digit" },
                   );
+                  const linkedDeal = log.deal_id
+                    ? deals.find((d) => d.id === log.deal_id) ?? null
+                    : null;
+                  const linkedStage = linkedDeal
+                    ? stages.find((s) => s.id === linkedDeal.stage_id) ?? null
+                    : null;
+                  const linkedPipeline = linkedDeal
+                    ? pipelines.find((p) => p.id === linkedDeal.pipeline_id) ?? null
+                    : null;
                   return (
                     <tr key={log.id} className="hover:bg-muted/30">
                       <td className="px-4 py-3">
@@ -405,6 +416,27 @@ export function CallbacksTable({
                           <div className="text-xs text-muted-foreground">
                             {log.contact_phone}
                           </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {linkedDeal ? (
+                          <button
+                            type="button"
+                            onClick={() => onEditDeal(linkedDeal)}
+                            className="text-left group"
+                          >
+                            <div className="text-xs font-medium text-primary group-hover:underline">
+                              {linkedDeal.title}
+                            </div>
+                            {(linkedPipeline || linkedStage) && (
+                              <div className="mt-0.5 text-[11px] text-muted-foreground">
+                                {linkedPipeline?.name ? `${linkedPipeline.name} · ` : ""}
+                                {linkedStage?.name ?? ""}
+                              </div>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
                         )}
                       </td>
                       <td className="max-w-md px-4 py-3 text-xs text-foreground">

@@ -102,21 +102,40 @@ export function matchReplyId(
  * Used by the trigger evaluator. Stable enough that the v3 builder
  * UI can preview matches by passing canned strings.
  */
+function normalizeKeywordNeedle(raw: string, caseSensitive?: boolean): string {
+  const cleaned = raw.trim().replace(/^["']+|["']+$/g, "").trim();
+  return caseSensitive ? cleaned : cleaned.toLowerCase();
+}
+
 export function matchesKeywordTrigger(
   text: string,
   cfg: KeywordTriggerConfig,
 ): boolean {
   if (!text || !cfg.keywords?.length) return false;
   const matchType = cfg.match_type ?? "contains";
-  const haystack = cfg.case_sensitive ? text : text.toLowerCase();
+  const haystack = cfg.case_sensitive ? text.trim() : text.trim().toLowerCase();
   for (const raw of cfg.keywords) {
     if (!raw) continue;
-    const needle = cfg.case_sensitive ? raw : raw.toLowerCase();
+    const needle = normalizeKeywordNeedle(raw, cfg.case_sensitive);
+    if (!needle) continue;
     if (matchType === "exact" ? haystack === needle : haystack.includes(needle)) {
       return true;
     }
   }
   return false;
+}
+
+function isExactKeywordMatch(
+  text: string,
+  cfg: KeywordTriggerConfig,
+): boolean {
+  if (!text || !cfg.keywords?.length) return false;
+  const haystack = cfg.case_sensitive ? text.trim() : text.trim().toLowerCase();
+  return cfg.keywords.some((raw) => {
+    if (!raw) return false;
+    const needle = normalizeKeywordNeedle(raw, cfg.case_sensitive);
+    return Boolean(needle) && haystack === needle;
+  });
 }
 
 /**
@@ -381,10 +400,14 @@ async function findEntryFlow(
   if (error || !flows) return null;
 
   const typed = flows as FlowRow[];
+
+  // Pass 1: Exact keyword matches and interactive_reply matches take priority
+  // over substring (`contains`) matches so "Yes, Explore Courses" matches the
+  // exact-trigger flow rather than an older flow triggered on "Explore Courses".
   for (const flow of typed) {
     if (flow.trigger_type === "keyword") {
       const cfg = flow.trigger_config as KeywordTriggerConfig;
-      if (candidates.some((text) => matchesKeywordTrigger(text, cfg))) {
+      if (candidates.some((text) => isExactKeywordMatch(text, cfg))) {
         return flow;
       }
     } else if (flow.trigger_type === "interactive_reply") {
@@ -396,6 +419,16 @@ async function findEntryFlow(
         Array.isArray(cfg?.reply_ids) &&
         cfg.reply_ids.includes(replyId)
       ) {
+        return flow;
+      }
+    }
+  }
+
+  // Pass 2: Substring (`contains`) keyword matches and first_inbound_message.
+  for (const flow of typed) {
+    if (flow.trigger_type === "keyword") {
+      const cfg = flow.trigger_config as KeywordTriggerConfig;
+      if (candidates.some((text) => matchesKeywordTrigger(text, cfg))) {
         return flow;
       }
     } else if (flow.trigger_type === "first_inbound_message" && isFirstInbound) {

@@ -138,44 +138,70 @@ export function DealForm({
     };
   }, [open, supabase]);
 
-  // Load previous call / discussion history (`contact_notes`) for the selected contact
+  // Load call / discussion history (`contact_notes`) scoped to this deal card
+  // so each follow-up card maintains its own separate log.
   useEffect(() => {
-    if (!open || !contactId) {
+    if (!open || !contactId || !deal?.id) {
       setCallHistory([]);
       return;
     }
     let cancelled = false;
     setLoadingHistory(true);
     (async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("contact_notes")
         .select("*")
-        .eq("contact_id", contactId)
+        .eq("deal_id", deal.id)
         .order("created_at", { ascending: false })
         .limit(50);
       if (cancelled) return;
-      setCallHistory((data ?? []) as ContactNote[]);
+      if (error && error.message?.includes("deal_id")) {
+        // Fallback if migration 076 hasn't been applied yet
+        const { data: fallback } = await supabase
+          .from("contact_notes")
+          .select("*")
+          .eq("contact_id", contactId)
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (!cancelled) setCallHistory((fallback ?? []) as ContactNote[]);
+      } else {
+        setCallHistory((data ?? []) as ContactNote[]);
+      }
       setLoadingHistory(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, contactId, supabase]);
+  }, [open, contactId, deal?.id, supabase]);
 
   async function handleAddCallNote(textOverride?: string) {
     const text = (textOverride ?? newCallNote).trim();
     if (!text || !contactId || !accountId || !user?.id) return;
     setSavingCallNote(true);
-    const { data, error } = await supabase
+    const payload: Record<string, unknown> = {
+      contact_id: contactId,
+      account_id: accountId,
+      user_id: user.id,
+      note_text: text,
+    };
+    if (deal?.id) {
+      payload.deal_id = deal.id;
+    }
+    let { data, error } = await supabase
       .from("contact_notes")
-      .insert({
-        contact_id: contactId,
-        account_id: accountId,
-        user_id: user.id,
-        note_text: text,
-      })
+      .insert(payload)
       .select("*")
       .single();
+    if (error && error.message?.includes("deal_id")) {
+      delete payload.deal_id;
+      const retry = await supabase
+        .from("contact_notes")
+        .insert(payload)
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     setSavingCallNote(false);
     if (error) {
       toast.error("Failed to save call log");

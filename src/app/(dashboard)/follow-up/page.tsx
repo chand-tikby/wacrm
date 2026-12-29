@@ -284,7 +284,7 @@ function PipelinesPageInner() {
 
     let notesQuery = supabase
       .from("contact_notes")
-      .select("id, contact_id, user_id, note_text, created_at, contact:contacts(name, phone)")
+      .select("*, contact:contacts(name, phone)")
       .gte("created_at", dayStart.toISOString())
       .lt("created_at", dayEnd.toISOString())
       .order("created_at", { ascending: false });
@@ -353,6 +353,7 @@ function PipelinesPageInner() {
       return {
         id: n.id as string,
         contact_id: cid,
+        deal_id: ((n as Record<string, unknown>).deal_id as string | null) ?? null,
         contact_name: cObj?.name || cObj?.phone || "Unknown",
         contact_phone: cObj?.phone || "",
         conversation_id: convByContactFromDeals.get(cid) ?? null,

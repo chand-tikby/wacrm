@@ -220,6 +220,35 @@ export function FlowBuilder() {
  * component unmounts/remounts when the trigger type changes, so the
  * seed stays in sync. Mirrors the automations builder's KeywordMatchConfig.
  */
+function parseKeywordsDraft(input: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (ch === ',' && !inQuotes) {
+      const trimmed = current.trim();
+      if (trimmed) result.push(trimmed);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  const trimmed = current.trim();
+  if (trimmed) result.push(trimmed);
+  return result;
+}
+
+function formatKeywordsDraft(keywords: string[]): string {
+  return keywords
+    .map((k) => (k.includes(',') ? `"${k}"` : k))
+    .join(', ');
+}
+
 function KeywordsInput({
   keywords,
   onChange,
@@ -229,14 +258,11 @@ function KeywordsInput({
   onChange: (keywords: string[]) => void;
   t: ReturnType<typeof useTranslations>;
 }) {
-  const [draft, setDraft] = useState(keywords.join(', '));
+  const [draft, setDraft] = useState(() => formatKeywordsDraft(keywords));
 
   function commit() {
-    const parsed = draft
-      .split(',')
-      .map((k) => k.trim())
-      .filter(Boolean);
-    setDraft(parsed.join(', '));
+    const parsed = parseKeywordsDraft(draft);
+    setDraft(formatKeywordsDraft(parsed));
     onChange(parsed);
   }
 

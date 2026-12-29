@@ -165,6 +165,7 @@ export interface ContactCustomValue {
 export interface ContactNote {
   id: string;
   contact_id: string;
+  deal_id?: string | null;
   user_id: string;
   note_text: string;
   created_at: string;
