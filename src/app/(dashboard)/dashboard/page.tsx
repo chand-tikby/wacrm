@@ -158,7 +158,16 @@ function DashboardPageInner() {
         showNewMenu={!isViewer}
       />
 
-      {isAdmin && data && needsSetup(data.setup) ? (
+      {!accountRole || (isAdmin && !data) ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="h-24 animate-pulse rounded-xl border border-border bg-card"
+            />
+          ))}
+        </div>
+      ) : isAdmin && data && needsSetup(data.setup) ? (
         <SetupChecklist setup={data.setup} />
       ) : isAgent ? (
         <AgentFocusSection />

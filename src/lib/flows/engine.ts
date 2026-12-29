@@ -888,38 +888,65 @@ async function advanceFromNodeKey(
         let resolvedTitle = cfg.title?.trim()
           ? interpolateVars(cfg.title.trim(), run.vars)
           : "";
+        let sourceTemplate: string | null = null;
         if (!resolvedTitle) {
-          const [{ data: contactRow }, { data: lastTplRow }, { data: flowRow }] =
-            await Promise.all([
-              db
-                .from("contacts")
-                .select("name, phone")
-                .eq("id", run.contact_id)
-                .maybeSingle(),
-              run.conversation_id
-                ? db
-                    .from("messages")
-                    .select("template_name")
-                    .eq("conversation_id", run.conversation_id)
-                    .eq("sender_type", "agent")
-                    .eq("content_type", "template")
-                    .not("template_name", "is", null)
-                    .order("created_at", { ascending: false })
-                    .limit(1)
-                    .maybeSingle()
-                : Promise.resolve({ data: null }),
-              db
-                .from("flows")
-                .select("name")
-                .eq("id", run.flow_id)
-                .maybeSingle(),
-            ]);
+          const [
+            { data: contactRow },
+            { data: lastTplRow },
+            { data: lastBrRow },
+            { data: flowRow },
+          ] = await Promise.all([
+            db
+              .from("contacts")
+              .select("name, phone")
+              .eq("id", run.contact_id)
+              .maybeSingle(),
+            run.conversation_id
+              ? db
+                  .from("messages")
+                  .select("template_name, created_at")
+                  .eq("conversation_id", run.conversation_id)
+                  .eq("sender_type", "agent")
+                  .eq("content_type", "template")
+                  .not("template_name", "is", null)
+                  .order("created_at", { ascending: false })
+                  .limit(1)
+                  .maybeSingle()
+              : Promise.resolve({ data: null }),
+            db
+              .from("broadcast_recipients")
+              .select("sent_at, created_at, broadcasts!inner(account_id, template_name)")
+              .eq("contact_id", run.contact_id)
+              .eq("broadcasts.account_id", run.account_id)
+              .in("status", ["sent", "delivered", "read", "replied"])
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+            db
+              .from("flows")
+              .select("name")
+              .eq("id", run.flow_id)
+              .maybeSingle(),
+          ]);
+          const msgTpl = (lastTplRow?.template_name as string | null) ?? null;
+          const msgAt = (lastTplRow?.created_at as string | null) ?? "";
+          const brObj = lastBrRow?.broadcasts as unknown as {
+            template_name?: string | null;
+          } | null;
+          const brTpl = brObj?.template_name ?? null;
+          const brAt =
+            (lastBrRow?.sent_at as string | null) ||
+            (lastBrRow?.created_at as string | null) ||
+            "";
+          sourceTemplate =
+            brTpl && (!msgTpl || brAt >= msgAt) ? brTpl : msgTpl;
+
           const label =
             (contactRow?.name as string | null) ||
             (contactRow?.phone as string | null) ||
             "Contact";
           const sourceLabel =
-            (lastTplRow?.template_name as string | null) ||
+            sourceTemplate ||
             (flowRow?.name as string | null) ||
             "Callback";
           resolvedTitle = `${label} (${sourceLabel})`;
@@ -940,13 +967,22 @@ async function advanceFromNodeKey(
 
         let existingDealId: string | null = null;
         if (cfg.update_existing !== false) {
-          const { data: existing } = await db
+          // Only update an existing open deal if it belongs to the same
+          // template/title, so a response to a new template creates its own
+          // card instead of overwriting a previous template's follow-up.
+          let existingQuery = db
             .from("deals")
             .select("id")
             .eq("account_id", run.account_id)
             .eq("contact_id", run.contact_id)
             .eq("pipeline_id", cfg.pipeline_id)
-            .eq("status", "open")
+            .eq("status", "open");
+          if (sourceTemplate) {
+            existingQuery = existingQuery.ilike("title", `%(${sourceTemplate})%`);
+          } else {
+            existingQuery = existingQuery.eq("title", resolvedTitle);
+          }
+          const { data: existing } = await existingQuery
             .order("created_at", { ascending: false })
             .limit(1)
             .maybeSingle();

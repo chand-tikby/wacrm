@@ -202,7 +202,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
    */
   async function upsertCsvContacts(
     supabase: ReturnType<typeof createClient>,
-    csvRows: { phone: string; name?: string }[],
+    csvRows: { phone: string; name?: string; tags?: string[] }[],
   ): Promise<Contact[]> {
     if (csvRows.length === 0) return [];
 
@@ -222,7 +222,7 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
     // (migration 022). Keyed on the raw string instead, "+1 555-0100"
     // and "15550100" survived as two rows and the insert below died on
     // a 23505, failing the whole broadcast.
-    const uniqueByKey = new Map<string, { phone: string; name?: string }>();
+    const uniqueByKey = new Map<string, { phone: string; name?: string; tags?: string[] }>();
     for (const row of csvRows) {
       const key = normalizeKey(row.phone);
       if (key && !uniqueByKey.has(key)) uniqueByKey.set(key, row);
@@ -282,6 +282,77 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       for (const c of (inserted ?? []) as Contact[]) {
         const key = normalizeKey(c.phone ?? '');
         if (key) byKey.set(key, c);
+      }
+    }
+
+    // Create missing tags from CSV and link them to each contact via contact_tags.
+    const wantedTagByLower = new Map<string, string>();
+    for (const row of uniqueByKey.values()) {
+      for (const rawTag of row.tags ?? []) {
+        const clean = rawTag.trim();
+        const lower = clean.toLowerCase();
+        if (clean && !wantedTagByLower.has(lower)) {
+          wantedTagByLower.set(lower, clean);
+        }
+      }
+    }
+
+    if (wantedTagByLower.size > 0) {
+      const { data: existingTags } = await supabase
+        .from('tags')
+        .select('id, name')
+        .eq('account_id', accountId);
+
+      const tagIdByLower = new Map<string, string>();
+      for (const tg of existingTags ?? []) {
+        const lower = (tg.name as string).trim().toLowerCase();
+        if (lower && !tagIdByLower.has(lower)) {
+          tagIdByLower.set(lower, tg.id as string);
+        }
+      }
+
+      const missingTags = [...wantedTagByLower.entries()]
+        .filter(([lower]) => !tagIdByLower.has(lower))
+        .map(([, name]) => ({
+          user_id: user.id,
+          account_id: accountId,
+          name,
+          color: '#6366f1',
+        }));
+
+      if (missingTags.length > 0) {
+        const { data: createdTags } = await supabase
+          .from('tags')
+          .insert(missingTags)
+          .select('id, name');
+        for (const tg of createdTags ?? []) {
+          const lower = (tg.name as string).trim().toLowerCase();
+          if (lower) tagIdByLower.set(lower, tg.id as string);
+        }
+      }
+
+      const linkRows: Array<{ contact_id: string; tag_id: string }> = [];
+      const seenLinks = new Set<string>();
+      for (const [key, row] of uniqueByKey.entries()) {
+        const contact = byKey.get(key);
+        if (!contact || !row.tags?.length) continue;
+        for (const rawTag of row.tags) {
+          const tagId = tagIdByLower.get(rawTag.trim().toLowerCase());
+          if (!tagId) continue;
+          const linkKey = `${contact.id}:${tagId}`;
+          if (seenLinks.has(linkKey)) continue;
+          seenLinks.add(linkKey);
+          linkRows.push({ contact_id: contact.id, tag_id: tagId });
+        }
+      }
+
+      for (let i = 0; i < linkRows.length; i += INSERT_CHUNK) {
+        await supabase
+          .from('contact_tags')
+          .upsert(linkRows.slice(i, i + INSERT_CHUNK), {
+            onConflict: 'contact_id,tag_id',
+            ignoreDuplicates: true,
+          });
       }
     }
 

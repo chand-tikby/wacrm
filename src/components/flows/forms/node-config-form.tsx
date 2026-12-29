@@ -309,47 +309,56 @@ function SendButtonsForm({
           {buttons.map((b, i) => (
             <div
               key={i}
-              className={cn(
-                "grid grid-cols-1 gap-2 rounded-md border border-border bg-muted/40 p-3",
-                showAdvanced
-                  ? "md:grid-cols-[1fr_2fr_2fr_auto]"
-                  : "md:grid-cols-[2fr_2fr_auto]",
-              )}
+              className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-3"
             >
-              {showAdvanced && (
-                <Input
-                  value={b.reply_id}
-                  onChange={(e) =>
-                    updateButton(i, {
-                      reply_id: slugify(e.target.value, `btn_${i + 1}`),
-                    })
-                  }
-                  placeholder="reply_id"
-                  className="bg-muted font-mono text-xs"
-                />
-              )}
-              <Input
-                value={b.title}
-                onChange={(e) => updateButton(i, { title: e.target.value })}
-                placeholder={t("optionTitlePlaceholder")}
-                className="bg-muted"
-                maxLength={20}
-              />
-              <NodeKeySelect
-                value={b.next_node_key || null}
-                nodes={allNodes}
-                excludeKey={currentKey}
-                onChange={(v) => updateButton(i, { next_node_key: v ?? "" })}
-                placeholder={t("nextNodePlaceholder")}
-              />
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => removeButton(i)}
-                className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Input
+                    value={b.title}
+                    onChange={(e) => updateButton(i, { title: e.target.value })}
+                    placeholder={t("optionTitlePlaceholder")}
+                    className="bg-muted pr-12"
+                    maxLength={20}
+                  />
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">
+                    {b.title.length}/20
+                  </span>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => removeButton(i)}
+                  className="shrink-0 text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              <div
+                className={cn(
+                  "grid grid-cols-1 gap-2",
+                  showAdvanced ? "sm:grid-cols-2" : "",
+                )}
               >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
+                {showAdvanced && (
+                  <Input
+                    value={b.reply_id}
+                    onChange={(e) =>
+                      updateButton(i, {
+                        reply_id: slugify(e.target.value, `btn_${i + 1}`),
+                      })
+                    }
+                    placeholder="reply_id"
+                    className="bg-muted font-mono text-xs"
+                  />
+                )}
+                <NodeKeySelect
+                  value={b.next_node_key || null}
+                  nodes={allNodes}
+                  excludeKey={currentKey}
+                  onChange={(v) => updateButton(i, { next_node_key: v ?? "" })}
+                  placeholder={t("nextNodePlaceholder")}
+                />
+              </div>
             </div>
           ))}
         </div>
@@ -531,54 +540,77 @@ function SendListForm({
             {section.rows.map((row, rIdx) => (
               <div
                 key={rIdx}
-                className={cn(
-                  "mb-2 grid grid-cols-1 gap-2",
-                  showAdvanced
-                    ? "md:grid-cols-[1fr_2fr_2fr_auto]"
-                    : "md:grid-cols-[2fr_2fr_auto]",
-                )}
+                className="mb-2 flex flex-col gap-2 rounded-md border border-border/60 bg-background/40 p-2.5"
               >
-                {showAdvanced && (
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Input
+                      value={row.title}
+                      onChange={(e) =>
+                        updateRow(sIdx, rIdx, { title: e.target.value })
+                      }
+                      placeholder={t("rowTitlePlaceholder")}
+                      className="bg-muted pr-12"
+                      maxLength={24}
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">
+                      {row.title.length}/24
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => removeRow(sIdx, rIdx)}
+                    className="shrink-0 text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                <div className="relative">
                   <Input
-                    value={row.reply_id}
+                    value={row.description ?? ""}
                     onChange={(e) =>
-                      updateRow(sIdx, rIdx, {
-                        reply_id: slugify(
-                          e.target.value,
-                          `row_${rIdx + 1}`,
-                        ),
-                      })
+                      updateRow(sIdx, rIdx, { description: e.target.value })
                     }
-                    placeholder="reply_id"
-                    className="bg-muted font-mono text-xs"
+                    placeholder="Description (optional, up to 72 chars)"
+                    className="bg-muted pr-12 text-xs"
+                    maxLength={72}
                   />
-                )}
-                <Input
-                  value={row.title}
-                  onChange={(e) =>
-                    updateRow(sIdx, rIdx, { title: e.target.value })
-                  }
-                  placeholder={t("rowTitlePlaceholder")}
-                  className="bg-muted"
-                  maxLength={24}
-                />
-                <NodeKeySelect
-                  value={row.next_node_key || null}
-                  nodes={allNodes}
-                  excludeKey={currentKey}
-                  onChange={(v) =>
-                    updateRow(sIdx, rIdx, { next_node_key: v ?? "" })
-                  }
-                  placeholder={t("nextNodePlaceholder")}
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => removeRow(sIdx, rIdx)}
-                  className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">
+                    {(row.description ?? "").length}/72
+                  </span>
+                </div>
+                <div
+                  className={cn(
+                    "grid grid-cols-1 gap-2",
+                    showAdvanced ? "sm:grid-cols-2" : "",
+                  )}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
+                  {showAdvanced && (
+                    <Input
+                      value={row.reply_id}
+                      onChange={(e) =>
+                        updateRow(sIdx, rIdx, {
+                          reply_id: slugify(
+                            e.target.value,
+                            `row_${rIdx + 1}`,
+                          ),
+                        })
+                      }
+                      placeholder="reply_id"
+                      className="bg-muted font-mono text-xs"
+                    />
+                  )}
+                  <NodeKeySelect
+                    value={row.next_node_key || null}
+                    nodes={allNodes}
+                    excludeKey={currentKey}
+                    onChange={(v) =>
+                      updateRow(sIdx, rIdx, { next_node_key: v ?? "" })
+                    }
+                    placeholder={t("nextNodePlaceholder")}
+                  />
+                </div>
               </div>
             ))}
             {totalRows < 10 && (
@@ -650,8 +682,8 @@ function ConditionForm({
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0">
           <label className="mb-1 block text-xs text-muted-foreground">{t("ifLabel")}</label>
           <Select
             value={subject}
@@ -659,7 +691,7 @@ function ConditionForm({
               onUpdateConfig({ subject: v as ConditionCfg["subject"] })
             }
           >
-            <SelectTrigger className="bg-muted">
+            <SelectTrigger className="w-full bg-muted">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -671,7 +703,7 @@ function ConditionForm({
           </Select>
         </div>
         {subject !== "message_content" && (
-        <div className="md:col-span-2">
+        <div className="min-w-0">
           <label className="mb-1 block text-xs text-muted-foreground">
             {subject === "var"
               ? t("varName")
@@ -684,7 +716,7 @@ function ConditionForm({
               value={cfg.subject_key ?? ""}
               onValueChange={(v) => onUpdateConfig({ subject_key: v })}
             >
-              <SelectTrigger className="bg-muted">
+              <SelectTrigger className="w-full bg-muted">
                 <SelectValue placeholder={t("pickTag")} />
               </SelectTrigger>
               <SelectContent>
@@ -700,7 +732,7 @@ function ConditionForm({
               value={cfg.subject_key ?? ""}
               onValueChange={(v) => onUpdateConfig({ subject_key: v })}
             >
-              <SelectTrigger className="bg-muted">
+              <SelectTrigger className="w-full bg-muted">
                 <SelectValue placeholder={t("pickField")} />
               </SelectTrigger>
               <SelectContent>

@@ -21,6 +21,7 @@ export type AudienceType = 'all' | 'tags' | 'stage' | 'custom_field' | 'csv';
 export interface CsvAudienceRow {
   phone: string;
   name?: string;
+  tags?: string[];
 }
 
 export interface AudienceConfig {

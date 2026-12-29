@@ -30,7 +30,7 @@ describe('parseBroadcastCsv', () => {
     });
   });
 
-  it('drops the extra columns the importer understands', () => {
+  it('preserves tags while dropping email and company columns', () => {
     const result = parseBroadcastCsv(
       `phone,name,email,company,tags
 +15551230000,Ada,ada@example.com,Analytical Engines,"VIP, Lead"`
@@ -39,7 +39,7 @@ describe('parseBroadcastCsv', () => {
       ok: true,
       duplicates: 0,
       invalid: 0,
-      contacts: [{ phone: '+15551230000', name: 'Ada' }],
+      contacts: [{ phone: '+15551230000', name: 'Ada', tags: ['VIP', 'Lead'] }],
     });
   });
 

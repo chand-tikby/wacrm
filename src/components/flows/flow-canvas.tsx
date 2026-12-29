@@ -640,7 +640,7 @@ function NodeEditSheet({
         side="right"
         className="border-border bg-popover flex w-full flex-col gap-0 border-l p-0 sm:max-w-md"
       >
-        <SheetHeader className="border-border flex-row items-center gap-3 space-y-0 border-b px-5 py-4">
+        <SheetHeader className="border-border flex-row items-center gap-3 space-y-0 border-b py-4 pl-5 pr-12">
           <NodeIconChip type={node.node_type} size={36} iconSize={18} />
           <div className="min-w-0 flex-1">
             <SheetTitle className="flex items-center gap-2 text-[11px] font-semibold tracking-wider uppercase">
