@@ -109,7 +109,9 @@ export function DealForm({
       setContactId(deal.contact_id ?? "");
       setStageId(deal.stage_id);
       setAssignedTo(deal.assigned_to ?? "");
-      setExpectedCloseDate(deal.expected_close_date ?? "");
+      setExpectedCloseDate(
+        deal.expected_close_date ? deal.expected_close_date.slice(0, 10) : "",
+      );
       setNotes(deal.notes ?? "");
     } else {
       setTitle("");
@@ -279,18 +281,20 @@ export function DealForm({
       contact_id: contactId,
       pipeline_id: pipelineId,
       stage_id: stageId,
-      assigned_to: assignedTo || null,
+      assigned_to:
+        assignedTo || (!canEditSettings && profile?.id ? profile.id : null),
       notes: notes.trim() || null,
       expected_close_date: expectedCloseDate || null,
     };
 
     if (deal) {
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from("deals")
         .update(payload)
-        .eq("id", deal.id);
-      if (error) {
-        toast.error(t("toastFailedSave"));
+        .eq("id", deal.id)
+        .select("id");
+      if (error || !updatedRows || updatedRows.length === 0) {
+        toast.error(error?.message || t("toastFailedSave"));
         setSaving(false);
         return;
       }
