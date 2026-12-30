@@ -293,8 +293,14 @@ export function DealForm({
         .update(payload)
         .eq("id", deal.id)
         .select("id");
-      if (error || !updatedRows || updatedRows.length === 0) {
-        toast.error(error?.message || t("toastFailedSave"));
+      if (error) {
+        console.error("Deal update error:", error);
+        toast.error(error.message || t("toastFailedSave"));
+        setSaving(false);
+        return;
+      }
+      if (!updatedRows || updatedRows.length === 0) {
+        toast.error("Cannot update this deal — it is not assigned to you.");
         setSaving(false);
         return;
       }

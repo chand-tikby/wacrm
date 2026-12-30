@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import {
   countAudience,
+  NO_FOLLOW_UP_STAGE_ID,
   type AudienceConfig,
   type AudienceType,
   type CustomFieldFilter,
@@ -417,56 +418,72 @@ export function Step2SelectAudience({
           </div>
           {loadingStages ? (
             <Loader2 className="h-5 w-5 animate-spin text-primary" />
-          ) : stages.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              No pipeline stages found.
-            </p>
           ) : (
             <div className="max-h-52 space-y-3 overflow-y-auto pr-1">
-              {pipelines
-                .filter(
-                  (p) =>
-                    selectedPipelineId === 'all' || p.id === selectedPipelineId,
-                )
-                .map((p) => {
-                  const q = stageSearch.trim().toLowerCase();
-                  const pStages = stages.filter(
-                    (s) =>
-                      s.pipeline_id === p.id &&
-                      (!q || s.name.toLowerCase().includes(q)),
-                  );
-                  if (pStages.length === 0) return null;
-                  return (
-                    <div key={p.id} className="space-y-1.5">
-                      <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                        {p.name}
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        {pStages.map((stage) => {
-                          const isSelected = audience.stageIds?.includes(stage.id);
-                          return (
-                            <button
-                              key={stage.id}
-                              type="button"
-                              onClick={() => toggleStage(stage.id)}
-                              className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium transition-all ${
-                                isSelected
-                                  ? 'border-primary/30 bg-primary/10 text-primary'
-                                  : 'border-border bg-muted text-muted-foreground hover:border-border'
-                              }`}
-                            >
-                              <span
-                                className="mr-1.5 h-2 w-2 rounded-full"
-                                style={{ backgroundColor: stage.color }}
-                              />
-                              {stage.name}
-                            </button>
-                          );
-                        })}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleStage(NO_FOLLOW_UP_STAGE_ID)}
+                  className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium transition-all ${
+                    audience.stageIds?.includes(NO_FOLLOW_UP_STAGE_ID)
+                      ? 'border-primary/40 bg-primary/15 text-primary'
+                      : 'border-border bg-muted text-muted-foreground hover:border-border'
+                  }`}
+                >
+                  <span className="mr-1.5 h-2 w-2 rounded-full bg-zinc-400" />
+                  No Follow up (Not in any pipeline)
+                </button>
+              </div>
+              {stages.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No pipeline stages found.
+                </p>
+              ) : (
+                pipelines
+                  .filter(
+                    (p) =>
+                      selectedPipelineId === 'all' || p.id === selectedPipelineId,
+                  )
+                  .map((p) => {
+                    const q = stageSearch.trim().toLowerCase();
+                    const pStages = stages.filter(
+                      (s) =>
+                        s.pipeline_id === p.id &&
+                        (!q || s.name.toLowerCase().includes(q)),
+                    );
+                    if (pStages.length === 0) return null;
+                    return (
+                      <div key={p.id} className="space-y-1.5">
+                        <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                          {p.name}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {pStages.map((stage) => {
+                            const isSelected = audience.stageIds?.includes(stage.id);
+                            return (
+                              <button
+                                key={stage.id}
+                                type="button"
+                                onClick={() => toggleStage(stage.id)}
+                                className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-medium transition-all ${
+                                  isSelected
+                                    ? 'border-primary/30 bg-primary/10 text-primary'
+                                    : 'border-border bg-muted text-muted-foreground hover:border-border'
+                                }`}
+                              >
+                                <span
+                                  className="mr-1.5 h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: stage.color }}
+                                />
+                                {stage.name}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+              )}
             </div>
           )}
         </div>

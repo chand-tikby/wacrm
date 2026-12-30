@@ -948,7 +948,7 @@ async function advanceFromNodeKey(
               : Promise.resolve({ data: null }),
             db
               .from("broadcast_recipients")
-              .select("sent_at, created_at, broadcasts!inner(account_id, template_name)")
+              .select("broadcast_id, sent_at, created_at, broadcasts!inner(account_id, template_name)")
               .eq("contact_id", run.contact_id)
               .eq("broadcasts.account_id", run.account_id)
               .in("status", ["sent", "delivered", "read", "replied"])
@@ -971,8 +971,11 @@ async function advanceFromNodeKey(
             (lastBrRow?.sent_at as string | null) ||
             (lastBrRow?.created_at as string | null) ||
             "";
-          sourceTemplate =
-            brTpl && (!msgTpl || brAt >= msgAt) ? brTpl : msgTpl;
+          const usedBroadcast = Boolean(brTpl && (!msgTpl || brAt >= msgAt));
+          sourceTemplate = usedBroadcast ? brTpl : msgTpl;
+          const sourceBroadcastId = usedBroadcast
+            ? ((lastBrRow?.broadcast_id as string | null) ?? null)
+            : null;
 
           const label =
             (contactRow?.name as string | null) ||
@@ -983,7 +986,14 @@ async function advanceFromNodeKey(
             (flowRow?.name as string | null) ||
             "Callback";
           resolvedTitle = `${label} (${sourceLabel})`;
+          run.vars.__source_broadcast_id = sourceBroadcastId ?? "";
         }
+
+        const resolvedSourceBroadcastId =
+          typeof run.vars.__source_broadcast_id === "string" &&
+          run.vars.__source_broadcast_id
+            ? run.vars.__source_broadcast_id
+            : null;
 
         const dueDays =
           typeof cfg.due_in_days === "number" &&
@@ -1003,23 +1013,40 @@ async function advanceFromNodeKey(
           // Only update an existing open deal if it belongs to the same
           // template/title, so a response to a new template creates its own
           // card instead of overwriting a previous template's follow-up.
-          let existingQuery = db
-            .from("deals")
-            .select("id")
-            .eq("account_id", run.account_id)
-            .eq("contact_id", run.contact_id)
-            .eq("pipeline_id", cfg.pipeline_id)
-            .eq("status", "open");
           if (sourceTemplate) {
-            existingQuery = existingQuery.ilike("title", `%(${sourceTemplate})%`);
-          } else {
-            existingQuery = existingQuery.eq("title", resolvedTitle);
+            const { data: byTpl, error: byTplErr } = await db
+              .from("deals")
+              .select("id")
+              .eq("account_id", run.account_id)
+              .eq("contact_id", run.contact_id)
+              .eq("source_template", sourceTemplate)
+              .eq("status", "open")
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (!byTplErr && byTpl?.id) {
+              existingDealId = byTpl.id as string;
+            }
           }
-          const { data: existing } = await existingQuery
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          existingDealId = (existing?.id as string | undefined) ?? null;
+          if (!existingDealId) {
+            let existingQuery = db
+              .from("deals")
+              .select("id")
+              .eq("account_id", run.account_id)
+              .eq("contact_id", run.contact_id)
+              .eq("pipeline_id", cfg.pipeline_id)
+              .eq("status", "open");
+            if (sourceTemplate) {
+              existingQuery = existingQuery.ilike("title", `%(${sourceTemplate})%`);
+            } else {
+              existingQuery = existingQuery.eq("title", resolvedTitle);
+            }
+            const { data: existing } = await existingQuery
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            existingDealId = (existing?.id as string | undefined) ?? null;
+          }
         }
 
         // Flow node's assigned_to takes precedence; otherwise fall back to the
@@ -1044,19 +1071,34 @@ async function advanceFromNodeKey(
         if (existingDealId) {
           const patch: Record<string, unknown> = {
             stage_id: cfg.stage_id,
+            has_new_response: true,
           };
           if (run.conversation_id) patch.conversation_id = run.conversation_id;
           if (resolvedAssignedTo) patch.assigned_to = resolvedAssignedTo;
           if (cfg.title?.trim()) patch.title = resolvedTitle;
           if (resolvedNotes !== null) patch.notes = resolvedNotes;
           if (resolvedDueDate !== null) patch.expected_close_date = resolvedDueDate;
-          const { error: updateErr } = await db
+          if (sourceTemplate) patch.source_template = sourceTemplate;
+          if (resolvedSourceBroadcastId) {
+            patch.source_broadcast_id = resolvedSourceBroadcastId;
+          }
+          let { error: updateErr } = await db
             .from("deals")
             .update(patch)
             .eq("id", existingDealId);
+          if (updateErr && updateErr.message?.includes("source_template")) {
+            delete patch.source_template;
+            delete patch.source_broadcast_id;
+            delete patch.has_new_response;
+            const retry = await db
+              .from("deals")
+              .update(patch)
+              .eq("id", existingDealId);
+            updateErr = retry.error;
+          }
           if (updateErr) throw new Error(updateErr.message);
         } else {
-          const { error: insertErr } = await db.from("deals").insert({
+          const insertPayload: Record<string, unknown> = {
             account_id: run.account_id,
             user_id: run.user_id,
             pipeline_id: cfg.pipeline_id,
@@ -1068,8 +1110,17 @@ async function advanceFromNodeKey(
             value: 0,
             notes: resolvedNotes,
             expected_close_date: resolvedDueDate,
+            source_template: sourceTemplate,
+            source_broadcast_id: resolvedSourceBroadcastId,
             status: "open",
-          });
+          };
+          let { error: insertErr } = await db.from("deals").insert(insertPayload);
+          if (insertErr && insertErr.message?.includes("source_template")) {
+            delete insertPayload.source_template;
+            delete insertPayload.source_broadcast_id;
+            const retry = await db.from("deals").insert(insertPayload);
+            insertErr = retry.error;
+          }
           if (insertErr) throw new Error(insertErr.message);
         }
 

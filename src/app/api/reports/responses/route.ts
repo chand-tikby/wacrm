@@ -28,6 +28,8 @@ export interface ResponseReportUser {
   followUpAssignedToId?: string | null
   followUpAssignedToName?: string | null
   followUpCreatedByName?: string | null
+  inProgress?: boolean
+  tapCount?: number
 }
 
 export interface ResponseReportCard {
@@ -247,6 +249,7 @@ export async function GET(request: Request) {
         days: daysParam,
         summary: {
           templateSent: 0,
+          peopleReached: 0,
           replied: 0,
           replyRate: 0,
         },
@@ -302,6 +305,7 @@ export async function GET(request: Request) {
         days: daysParam,
         summary: {
           templateSent: 0,
+          peopleReached: 0,
           replied: 0,
           replyRate: 0,
         },
@@ -621,16 +625,27 @@ export async function GET(request: Request) {
             .in('contact_id', chunk)
             .order('started_at', { ascending: false }),
         ),
-        fetchInChunks(contactIds, (chunk) =>
-          dealsClient
+        fetchInChunks(contactIds, async (chunk) => {
+          const res = await dealsClient
             .from('deals')
-            .select('id, pipeline_id, contact_id, user_id, title, status, assigned_to, pipeline_stages(name), pipelines(name), assignee:profiles!deals_assigned_to_fkey(full_name)')
+            .select('id, pipeline_id, contact_id, user_id, title, status, assigned_to, source_template, pipeline_stages(name), pipelines(name), assignee:profiles!deals_assigned_to_fkey(full_name)')
             .eq('account_id', accountId)
             .in('contact_id', chunk)
             .neq('status', 'won')
             .neq('status', 'lost')
-            .order('created_at', { ascending: false }),
-        ),
+            .order('created_at', { ascending: false })
+          if (res.error && res.error.message?.includes('source_template')) {
+            return dealsClient
+              .from('deals')
+              .select('id, pipeline_id, contact_id, user_id, title, status, assigned_to, pipeline_stages(name), pipelines(name), assignee:profiles!deals_assigned_to_fkey(full_name)')
+              .eq('account_id', accountId)
+              .in('contact_id', chunk)
+              .neq('status', 'won')
+              .neq('status', 'lost')
+              .order('created_at', { ascending: false })
+          }
+          return res
+        }),
       ])
 
       for (const c of contactRows ?? []) {
@@ -684,8 +699,10 @@ export async function GET(request: Request) {
         const cid = d.contact_id as string | null
         if (!cid) continue
         const dealTitle = (d.title as string | null) ?? null
+        const sourceTpl = (d as { source_template?: string | null }).source_template ?? null
         const matches = Boolean(
-          dealTitle && dealTitle.toLowerCase().includes(tplNeedle),
+          (sourceTpl && sourceTpl.toLowerCase() === selectedTemplate.toLowerCase()) ||
+            (dealTitle && dealTitle.toLowerCase().includes(tplNeedle)),
         )
         const existing = dealByContact.get(cid)
         // Prefer a deal that matches the currently selected template
@@ -754,6 +771,7 @@ export async function GET(request: Request) {
         followUpLabel: string | null
         latestLabel: string
         latestClickedAt: string
+        tapCount: number
       }
     >()
 
@@ -835,6 +853,7 @@ export async function GET(request: Request) {
           !prevSummary || tap.createdAt >= prevSummary.latestClickedAt
             ? tap.createdAt
             : prevSummary.latestClickedAt,
+        tapCount: (prevSummary?.tapCount ?? 0) + 1,
       })
     }
 
@@ -906,33 +925,40 @@ export async function GET(request: Request) {
       })
     }
 
+    const peopleReached = new Set(contactByConv.values()).size
     const replied = repliedContacts.size
     const replyRate =
-      templateSent > 0 ? Math.round((replied / templateSent) * 1000) / 10 : 0
+      peopleReached > 0
+        ? Math.min(100, Math.round((replied / peopleReached) * 1000) / 10)
+        : 0
 
-    // Classify each unique replied contact into Hot / Medium / Cold
+    // Classify each unique replied contact into Hot / Medium / Cold.
+    // Sticky Hot rule: once a contact completes an automation/flow for this
+    // template, they stay Hot even if they tap again later and start a new
+    // in-progress flow run (`inProgress` is shown as a separate badge).
     const hotUsers: ResponseReportUser[] = []
     const mediumUsers: ResponseReportUser[] = []
     const coldUsers: ResponseReportUser[] = []
 
     for (const [cid, info] of contactSummary.entries()) {
+      const logs = logsByContact.get(cid) ?? []
+      const flows = flowRunsByContact.get(cid) ?? []
       const clickMs = new Date(info.latestClickedAt).getTime() - 5000
-      const latestRun = (logsByContact.get(cid) ?? []).find(
-        (l) => new Date(l.createdAt).getTime() >= clickMs,
-      )
-      const latestFlow = (flowRunsByContact.get(cid) ?? []).find(
-        (fr) => new Date(fr.createdAt).getTime() >= clickMs,
-      )
-      const automationDone =
-        !contactsWithActiveWait.has(cid) && latestRun?.status === 'success'
-      const flowDone =
-        !contactsWithActiveFlow.has(cid) && latestFlow?.status === 'completed'
-      const isCompleted = automationDone || flowDone
+      const latestRun = logs.find((l) => new Date(l.createdAt).getTime() >= clickMs)
+      const latestFlow = flows.find((fr) => new Date(fr.createdAt).getTime() >= clickMs)
+      const hasCompletedRun =
+        logs.some((l) => l.status === 'success') ||
+        flows.some((fr) => fr.status === 'completed')
+      const isInProgress =
+        contactsWithActiveWait.has(cid) || contactsWithActiveFlow.has(cid)
+      const isCompleted = hasCompletedRun
 
       const userRow: ResponseReportUser = {
         ...info.baseUser,
         clickedAt: info.latestClickedAt,
         automationCompleted: isCompleted,
+        inProgress: isInProgress,
+        tapCount: info.tapCount,
         followUpChoice: info.followUpLabel,
         lastSelection: info.latestLabel,
       }
@@ -940,8 +966,7 @@ export async function GET(request: Request) {
       const hasStartedAutomationOrFlow =
         Boolean(latestRun) ||
         Boolean(latestFlow) ||
-        contactsWithActiveWait.has(cid) ||
-        contactsWithActiveFlow.has(cid) ||
+        isInProgress ||
         info.followUpLabel !== null
 
       if (isCompleted) {
@@ -997,6 +1022,7 @@ export async function GET(request: Request) {
       days: daysParam,
       summary: {
         templateSent,
+        peopleReached,
         replied,
         replyRate,
       },

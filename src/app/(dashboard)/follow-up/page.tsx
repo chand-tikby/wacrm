@@ -630,6 +630,7 @@ function PipelinesPageInner() {
               onCallLogDateChange={setCallLogDate}
               initialFilter={initialFilter}
               initialAssigneeFilter={initialAssigneeFilter}
+              selectedPipelineId={selectedPipelineId}
               onEditDeal={handleEditDeal}
               onBulkAssign={async (dealIds, assigneeIds) => {
                 if (dealIds.length === 0) return;

@@ -94,14 +94,14 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/dashboard", labelKey: "dashboard", icon: LayoutDashboard },
   { href: "/inbox", labelKey: "inbox", icon: MessageSquare },
-  { href: "/notifications", labelKey: "notifications", icon: Bell },
-  { href: "/contacts", labelKey: "contacts", icon: Users },
-  { href: "/follow-up", labelKey: "pipelines", icon: GitBranch },
-  { href: "/broadcasts", labelKey: "broadcasts", icon: Radio },
   { href: "/templates", labelKey: "templates", icon: FileText },
-  { href: "/automations", labelKey: "automations", icon: Zap },
-  { href: "/reports", labelKey: "reports", icon: BarChart3 },
   { href: "/flows", labelKey: "flows", icon: Workflow },
+  { href: "/broadcasts", labelKey: "broadcasts", icon: Radio },
+  { href: "/reports", labelKey: "reports", icon: BarChart3 },
+  { href: "/follow-up", labelKey: "pipelines", icon: GitBranch },
+  { href: "/contacts", labelKey: "contacts", icon: Users },
+  { href: "/automations", labelKey: "automations", icon: Zap },
+  { href: "/notifications", labelKey: "notifications", icon: Bell },
   { href: "/agents", labelKey: "aiAgents", icon: Bot },
 ];
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Deal, Pipeline, PipelineStage } from "@/types";
 import { Calendar, MessageSquare, Pencil, Phone, Search } from "lucide-react";
@@ -44,6 +44,7 @@ interface CallbacksTableProps {
   onCallLogDateChange?: (date: string) => void;
   initialFilter?: CallbackFilter;
   initialAssigneeFilter?: string;
+  selectedPipelineId?: string;
   onEditDeal: (deal: Deal) => void;
   onStageChange?: (deal: Deal, newStageId: string) => void;
   onBulkAssign?: (dealIds: string[], assigneeIds: string[]) => Promise<void>;
@@ -64,6 +65,7 @@ export function CallbacksTable({
   onCallLogDateChange,
   initialFilter = "all",
   initialAssigneeFilter = "all",
+  selectedPipelineId,
   onEditDeal,
   onStageChange,
   onBulkAssign,
@@ -71,7 +73,17 @@ export function CallbacksTable({
   const { canEditSettings } = useAuth();
   const canEditDeals = useCan("send-messages");
   const [filter, setFilter] = useState<CallbackFilter>(initialFilter);
-  const [pipelineFilter, setPipelineFilter] = useState<string>("all");
+  const [pipelineFilter, setPipelineFilter] = useState<string>(
+    selectedPipelineId || "all",
+  );
+
+  useEffect(() => {
+    if (selectedPipelineId) {
+      setPipelineFilter(selectedPipelineId);
+      setStageFilter("all");
+      setPage(0);
+    }
+  }, [selectedPipelineId]);
   const [stageFilter, setStageFilter] = useState<string>("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string>(initialAssigneeFilter);
   const [searchQuery, setSearchQuery] = useState<string>("");

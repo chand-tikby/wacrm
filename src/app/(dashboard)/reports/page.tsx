@@ -39,6 +39,7 @@ interface ReportData {
   days: string;
   summary: {
     templateSent: number;
+    peopleReached?: number;
     replied: number;
     replyRate: number;
   };
@@ -316,8 +317,23 @@ function ReportsPageInner() {
       const selectedPipe = pipelines.find((p) => p.id === fuPipelineId);
       const selectedStage = selectedPipe?.stages.find((s) => s.id === fuStageId);
       const templateLabel = data?.selectedTemplate || template;
+      const activeBroadcastId =
+        broadcastId || data?.selectedBroadcastId || null;
 
-      const rowsToInsert = targets.map((tUser, idx) => ({
+      // Skip contacts who already have an open follow-up for this template
+      const toCreate = targets.filter(
+        (tUser) => !(tUser.followUpStage && tUser.followUpMatchesTemplate),
+      );
+      const skippedCount = targets.length - toCreate.length;
+      if (toCreate.length === 0) {
+        toast.info(
+          `Skipped ${skippedCount} ${skippedCount === 1 ? "lead" : "leads"} — follow-up already open for this template`,
+        );
+        setSavingFu(false);
+        return;
+      }
+
+      const rowsToInsert = toCreate.map((tUser, idx) => ({
         account_id: accountId,
         user_id: user.id,
         pipeline_id: fuPipelineId,
@@ -338,18 +354,29 @@ function ReportsPageInner() {
           fuAssignMode === "split" && fuSplitMemberIds.length > 0
             ? fuSplitMemberIds[idx % fuSplitMemberIds.length]
             : fuAssigneeId || null,
+        source_template: templateLabel || null,
+        source_broadcast_id: activeBroadcastId,
         status: "open",
       }));
 
       for (let i = 0; i < rowsToInsert.length; i += 100) {
-        const { error: insertErr } = await supabase
-          .from("deals")
-          .insert(rowsToInsert.slice(i, i + 100));
+        const batch = rowsToInsert.slice(i, i + 100);
+        let { error: insertErr } = await supabase.from("deals").insert(batch);
+        if (insertErr && insertErr.message?.includes("source_template")) {
+          const fallbackBatch = batch.map((row) => {
+            const copy = { ...row } as Record<string, unknown>;
+            delete copy.source_template;
+            delete copy.source_broadcast_id;
+            return copy;
+          });
+          const retry = await supabase.from("deals").insert(fallbackBatch);
+          insertErr = retry.error;
+        }
         if (insertErr) throw insertErr;
       }
 
       if (selectedStage?.name) {
-        const contactIds = Array.from(new Set(targets.map((tUser) => tUser.contactId)));
+        const contactIds = Array.from(new Set(toCreate.map((tUser) => tUser.contactId)));
         for (let i = 0; i < contactIds.length; i += 100) {
           await supabase
             .from("contacts")
@@ -359,9 +386,11 @@ function ReportsPageInner() {
       }
 
       toast.success(
-        targets.length === 1
-          ? `Added ${targets[0].name} to Follow up`
-          : `Added ${targets.length} leads to Follow up`,
+        toCreate.length === 1
+          ? `Added ${toCreate[0].name} to Follow up`
+          : skippedCount > 0
+            ? `Added ${toCreate.length} leads to Follow up (${skippedCount} already open, skipped)`
+            : `Added ${toCreate.length} leads to Follow up`,
       );
       setFollowUpUser(null);
       setBulkFollowUpUsers([]);
@@ -653,10 +682,18 @@ function ReportsPageInner() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-border bg-card p-4">
               <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Template sent
+                People reached
               </div>
-              <div className="mt-2 text-2xl font-semibold tabular-nums text-foreground">
-                {data.summary.templateSent.toLocaleString()}
+              <div className="mt-2 flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tabular-nums text-foreground">
+                  {(data.summary.peopleReached ?? data.summary.templateSent).toLocaleString()}
+                </span>
+                {typeof data.summary.peopleReached === "number" &&
+                  data.summary.templateSent > data.summary.peopleReached && (
+                    <span className="text-xs text-muted-foreground">
+                      {data.summary.templateSent.toLocaleString()} sent
+                    </span>
+                  )}
               </div>
             </div>
 
@@ -995,7 +1032,14 @@ function ReportsPageInner() {
                           </td>
                         )}
                         <td className="px-4 py-3 font-medium text-foreground">
-                          {u.name}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{u.name}</span>
+                            {(u.tapCount ?? 1) > 1 && (
+                              <span className="inline-flex items-center rounded-full border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                {u.tapCount} taps
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
                           {u.phone || "—"}
@@ -1006,6 +1050,11 @@ function ReportsPageInner() {
                               <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
                                 Completed
                               </span>
+                              {u.inProgress && (
+                                <span className="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-400">
+                                  In progress
+                                </span>
+                              )}
                               {(u.lastSelection || u.followUpChoice) && (
                                 <span className="text-xs text-muted-foreground">
                                   {u.lastSelection || u.followUpChoice}
@@ -1013,9 +1062,16 @@ function ReportsPageInner() {
                               )}
                             </div>
                           ) : (
-                            <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400">
-                              Pending
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-400">
+                                {u.inProgress ? "In progress" : "Pending"}
+                              </span>
+                              {(u.lastSelection || u.followUpChoice) && (
+                                <span className="text-xs text-muted-foreground">
+                                  {u.lastSelection || u.followUpChoice}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
                         <td className="px-4 py-3 text-xs text-muted-foreground">

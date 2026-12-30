@@ -62,25 +62,60 @@ export function fetchTaggedContactIds(
   });
 }
 
+export const NO_FOLLOW_UP_STAGE_ID = '__no_follow_up__';
+
 export function fetchStageContactIds(
   db: SupabaseClient,
   stageIds: readonly string[],
 ): Promise<Set<string>> {
   return withContext('stage matches', async () => {
-    const rows = await fetchAllPages<{ contact_id: string | null }>((from, to) =>
-      db
-        .from('deals')
-        .select('contact_id')
-        .in('stage_id', stageIds as string[])
-        .not('contact_id', 'is', null)
-        .order('id')
-        .range(from, to),
-    );
-    return new Set(
-      rows
-        .map((row) => row.contact_id)
-        .filter((id): id is string => Boolean(id)),
-    );
+    const wantNoFollowUp = stageIds.includes(NO_FOLLOW_UP_STAGE_ID);
+    const realStageIds = stageIds.filter((id) => id !== NO_FOLLOW_UP_STAGE_ID);
+    const result = new Set<string>();
+
+    if (realStageIds.length > 0) {
+      const rows = await fetchAllPages<{ contact_id: string | null }>(
+        (from, to) =>
+          db
+            .from('deals')
+            .select('contact_id')
+            .in('stage_id', realStageIds)
+            .not('contact_id', 'is', null)
+            .order('id')
+            .range(from, to),
+      );
+      for (const row of rows) {
+        if (row.contact_id) result.add(row.contact_id);
+      }
+    }
+
+    if (wantNoFollowUp) {
+      const [allContacts, allDealContacts] = await Promise.all([
+        fetchAllPages<{ id: string }>((from, to) =>
+          db.from('contacts').select('id').order('id').range(from, to),
+        ),
+        fetchAllPages<{ contact_id: string | null }>((from, to) =>
+          db
+            .from('deals')
+            .select('contact_id')
+            .not('contact_id', 'is', null)
+            .order('id')
+            .range(from, to),
+        ),
+      ]);
+      const withFollowUp = new Set(
+        allDealContacts
+          .map((d) => d.contact_id)
+          .filter((id): id is string => Boolean(id)),
+      );
+      for (const c of allContacts) {
+        if (!withFollowUp.has(c.id)) {
+          result.add(c.id);
+        }
+      }
+    }
+
+    return result;
   });
 }
 

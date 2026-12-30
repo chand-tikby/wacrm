@@ -161,14 +161,6 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
         </div>
         <div className="rounded-xl border border-border bg-card p-4">
           <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            Pipeline value
-          </div>
-          <div className="mt-2 text-2xl font-semibold tabular-nums text-primary">
-            {formatCurrency(stats.totalValue, defaultCurrency)}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             Follow-ups due today
           </div>
           <div className="mt-2 text-2xl font-semibold tabular-nums text-amber-400">
@@ -183,7 +175,7 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
             {stats.wonThisMonth}
           </div>
         </div>
-        <div className="rounded-xl border border-border bg-card p-4 sm:col-span-2 lg:col-span-4">
+        <div className="rounded-xl border border-border bg-card p-4">
           <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             Lost this month
           </div>
