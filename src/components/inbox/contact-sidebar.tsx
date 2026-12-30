@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { canSendMessages } from "@/lib/auth/roles";
 import { cn } from "@/lib/utils";
-import type { Contact, Deal, ContactNote, Tag } from "@/types";
+import type { Contact, Deal, ContactNote, PipelineStage, Tag } from "@/types";
 import {
   Phone,
   Mail,
@@ -17,7 +17,9 @@ import {
   StickyNote,
   Plus,
   X,
+  Pencil,
 } from "lucide-react";
+import { DealForm } from "@/components/pipelines/deal-form";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,10 +47,16 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const dateLocale = getDateLocale(useLocale());
   const tThread = useTranslations("Inbox.messageThread");
 
-  const { accountId, accountRole } = useAuth();
+  const { accountId, accountRole, profile } = useAuth();
   const canManageContactTags = accountRole ? canSendMessages(accountRole) : false;
+  const canEditDeal = (deal: Deal) =>
+    accountRole !== "viewer" &&
+    (accountRole !== "agent" || (Boolean(profile?.id) && deal.assigned_to === profile?.id));
   const [copied, setCopied] = useState(false);
   const [deals, setDeals] = useState<Deal[]>([]);
+  const [allStages, setAllStages] = useState<PipelineStage[]>([]);
+  const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
+  const [dealFormOpen, setDealFormOpen] = useState(false);
   const [notes, setNotes] = useState<ContactNote[]>([]);
   const [tags, setTags] = useState<(Tag & { contact_tag_id: string })[]>([]);
   const [allTags, setAllTags] = useState<Tag[]>([]);
@@ -61,13 +69,14 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
     const supabase = createClient();
 
-    // Fetch deals, notes, and tags in parallel
-    const [dealsRes, notesRes, tagsRes, allTagsRes] = await Promise.all([
+    // Fetch deals, stages, notes, and tags in parallel
+    const [dealsRes, stagesRes, notesRes, tagsRes, allTagsRes] = await Promise.all([
       supabase
         .from("deals")
-        .select("*, stage:pipeline_stages(*)")
+        .select("*, contact:contacts(*), stage:pipeline_stages(*), assignee:profiles!deals_assigned_to_fkey(*)")
         .eq("contact_id", contact.id)
         .order("created_at", { ascending: false }),
+      supabase.from("pipeline_stages").select("*").order("position"),
       supabase
         .from("contact_notes")
         .select("*")
@@ -81,6 +90,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     ]);
 
     if (dealsRes.data) setDeals(dealsRes.data);
+    if (stagesRes.data) setAllStages(stagesRes.data as PipelineStage[]);
     if (notesRes.data) setNotes(notesRes.data);
     if (allTagsRes.data) setAllTags(allTagsRes.data as Tag[]);
     if (tagsRes.data) {
@@ -321,18 +331,42 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
               {deals.length === 0 ? (
                 <p className="px-1 text-xs text-muted-foreground">{tSidebar("noDeals")}</p>
               ) : (
-                deals.map((deal) => (
-                  <div
+                deals.map((deal) => {
+                  const editable = canEditDeal(deal);
+                  return (
+                  <button
                     key={deal.id}
-                    className="rounded-lg bg-muted px-3 py-2"
+                    type="button"
+                    disabled={!editable}
+                    onClick={() => {
+                      if (!editable) return;
+                      setEditingDeal(deal);
+                      setDealFormOpen(true);
+                    }}
+                    className={`group w-full rounded-lg bg-muted px-3 py-2 text-left transition-colors ${
+                      editable
+                        ? "cursor-pointer hover:bg-muted/80 hover:ring-1 hover:ring-primary/40"
+                        : "cursor-default opacity-80"
+                    }`}
                   >
-                    <p className="text-sm font-medium text-foreground">
-                      {deal.title}
-                    </p>
-                    <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="min-w-0 flex-1 text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+                        {deal.title}
+                      </p>
+                      {editable && (
+                        <Pencil className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                      )}
+                    </div>
+                    {deal.notes && (
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
+                        {deal.notes}
+                      </p>
+                    )}
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span>
-                        {deal.currency ?? "$"}
-                        {deal.value.toLocaleString()}
+                        {deal.expected_close_date
+                          ? deal.expected_close_date.slice(0, 10)
+                          : `${deal.currency ?? "$"}${deal.value.toLocaleString()}`}
                       </span>
                       {deal.stage && (
                         <span
@@ -346,8 +380,9 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                         </span>
                       )}
                     </div>
-                  </div>
-                ))
+                  </button>
+                  );
+                })
               )}
             </div>
           </div>
@@ -399,6 +434,19 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
           </div>
         </div>
       </ScrollArea>
+
+      {editingDeal && (
+        <DealForm
+          open={dealFormOpen}
+          onOpenChange={setDealFormOpen}
+          deal={editingDeal}
+          pipelineId={editingDeal.pipeline_id}
+          stages={allStages.filter((s) => s.pipeline_id === editingDeal.pipeline_id)}
+          onSaved={() => {
+            void fetchContactData();
+          }}
+        />
+      )}
     </div>
   );
 }

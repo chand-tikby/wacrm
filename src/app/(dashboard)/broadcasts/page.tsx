@@ -64,6 +64,7 @@ export default function BroadcastsPage() {
   const tGate = useTranslations('GatedButton');
   const canCreate = useCan('send-messages');
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,6 +91,14 @@ export default function BroadcastsPage() {
   useEffect(() => {
     fetchBroadcasts();
   }, []);
+
+  const PAGE_SIZE = 20;
+  const totalPages = Math.max(1, Math.ceil(broadcasts.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedBroadcasts = useMemo(
+    () => broadcasts.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE),
+    [broadcasts, safePage],
+  );
 
   const anySending = useMemo(
     () => broadcasts.some((b) => b.status === 'sending'),
@@ -233,7 +242,7 @@ export default function BroadcastsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {broadcasts.map((broadcast) => {
+              {pagedBroadcasts.map((broadcast) => {
                 const status = getBroadcastStatus(broadcast.status);
                 return (
                   <TableRow
@@ -285,6 +294,38 @@ export default function BroadcastsPage() {
               })}
             </TableBody>
           </Table>
+          {broadcasts.length > PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+              <span>
+                Showing {safePage * PAGE_SIZE + 1}–
+                {Math.min((safePage + 1) * PAGE_SIZE, broadcasts.length)} of{" "}
+                {broadcasts.length}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={safePage === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="h-7 border-border px-2.5 text-xs"
+                >
+                  Previous
+                </Button>
+                <span className="px-2">
+                  Page {safePage + 1} of {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={safePage >= totalPages - 1}
+                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  className="h-7 border-border px-2.5 text-xs"
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

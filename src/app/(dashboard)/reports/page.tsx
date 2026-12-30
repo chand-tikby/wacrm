@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { Download, Loader2, ArrowRight, RefreshCw, Plus, Search, UserPlus } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Download, Loader2, ArrowRight, RefreshCw, Plus, Search, UserPlus, ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
@@ -27,6 +27,7 @@ import type {
 
 interface ReportData {
   templates: string[];
+  templatesHasMore?: boolean;
   selectedTemplate: string;
   broadcasts?: Array<{
     id: string;
@@ -94,6 +95,7 @@ export default function ReportsPage() {
 }
 
 function ReportsPageInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialTemplate = searchParams.get("template") ?? "";
   const initialDays = searchParams.get("days") ?? "7";
@@ -115,6 +117,14 @@ function ReportsPageInner() {
   const [page, setPage] = useState<number>(0);
   const [selectedContactIds, setSelectedContactIds] = useState<Set<string>>(new Set());
   const reqSeqRef = useRef<number>(0);
+
+  // Paginated template dropdown (10 per page, load more on scroll / search)
+  const [tplDropdownOpen, setTplDropdownOpen] = useState(false);
+  const [tplOptions, setTplOptions] = useState<string[]>([]);
+  const [tplHasMore, setTplHasMore] = useState(false);
+  const [tplLoadingMore, setTplLoadingMore] = useState(false);
+  const [tplSearch, setTplSearch] = useState("");
+  const tplDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // Quick Follow-up modal state
   const [followUpUser, setFollowUpUser] = useState<ResponseReportUser | null>(null);
@@ -170,6 +180,90 @@ function ReportsPageInner() {
   useEffect(() => {
     void fetchReport(initialTemplate, initialDays, initialBroadcast);
   }, [fetchReport, initialTemplate, initialDays, initialBroadcast]);
+
+  useEffect(() => {
+    if (!data?.templates || tplSearch.trim()) return;
+    setTplOptions(data.templates);
+    setTplHasMore(Boolean(data.templatesHasMore));
+  }, [data?.templates, data?.templatesHasMore, tplSearch]);
+
+  useEffect(() => {
+    if (!tplDropdownOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (
+        tplDropdownRef.current &&
+        !tplDropdownRef.current.contains(e.target as Node)
+      ) {
+        setTplDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [tplDropdownOpen]);
+
+  useEffect(() => {
+    if (!tplDropdownOpen) return;
+    const q = tplSearch.trim();
+    if (!q) {
+      if (data?.templates) {
+        setTplOptions(data.templates);
+        setTplHasMore(Boolean(data.templatesHasMore));
+      }
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setTplLoadingMore(true);
+      try {
+        const res = await fetch(
+          `/api/reports/responses?templatesOnly=1&tplOffset=0&tplLimit=10&tplQuery=${encodeURIComponent(q)}`,
+        );
+        const json = await res.json();
+        if (!cancelled && res.ok) {
+          setTplOptions((json.templates as string[]) ?? []);
+          setTplHasMore(Boolean(json.hasMore));
+        }
+      } finally {
+        if (!cancelled) setTplLoadingMore(false);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [tplSearch, tplDropdownOpen, data?.templates, data?.templatesHasMore]);
+
+  const loadMoreTemplates = async () => {
+    if (tplLoadingMore || !tplHasMore) return;
+    setTplLoadingMore(true);
+    try {
+      const q = tplSearch.trim();
+      const params = new URLSearchParams({
+        templatesOnly: "1",
+        tplOffset: String(tplOptions.length),
+        tplLimit: "10",
+      });
+      if (q) params.set("tplQuery", q);
+      const res = await fetch(`/api/reports/responses?${params.toString()}`);
+      const json = await res.json();
+      if (res.ok && Array.isArray(json.templates)) {
+        setTplOptions((prev) => {
+          const seen = new Set(prev);
+          const merged = [...prev];
+          for (const t of json.templates as string[]) {
+            if (!seen.has(t)) {
+              seen.add(t);
+              merged.push(t);
+            }
+          }
+          return merged;
+        });
+        setTplHasMore(Boolean(json.hasMore));
+      }
+    } finally {
+      setTplLoadingMore(false);
+    }
+  };
 
   const ensureFollowUpOptionsLoaded = async () => {
     const today = new Date();
@@ -359,23 +453,50 @@ function ReportsPageInner() {
         status: "open",
       }));
 
+      let createdCount = 0;
+      let duplicateSkipped = 0;
+      const isUniqueConflict = (err: { code?: string; message?: string } | null) =>
+        Boolean(
+          err &&
+            (err.code === "23505" ||
+              err.message?.includes("uniq_deals_open_contact_template") ||
+              err.message?.includes("duplicate key")),
+        );
+      const stripSourceCols = (row: Record<string, unknown>) => {
+        const copy = { ...row };
+        delete copy.source_template;
+        delete copy.source_broadcast_id;
+        return copy;
+      };
+
       for (let i = 0; i < rowsToInsert.length; i += 100) {
         const batch = rowsToInsert.slice(i, i + 100);
         let { error: insertErr } = await supabase.from("deals").insert(batch);
         if (insertErr && insertErr.message?.includes("source_template")) {
-          const fallbackBatch = batch.map((row) => {
-            const copy = { ...row } as Record<string, unknown>;
-            delete copy.source_template;
-            delete copy.source_broadcast_id;
-            return copy;
-          });
-          const retry = await supabase.from("deals").insert(fallbackBatch);
+          const retry = await supabase
+            .from("deals")
+            .insert(batch.map((r) => stripSourceCols(r as Record<string, unknown>)));
           insertErr = retry.error;
         }
-        if (insertErr) throw insertErr;
+        if (insertErr && isUniqueConflict(insertErr)) {
+          for (const row of batch) {
+            const { error: rowErr } = await supabase.from("deals").insert(row);
+            if (!rowErr) {
+              createdCount += 1;
+            } else if (isUniqueConflict(rowErr)) {
+              duplicateSkipped += 1;
+            } else {
+              throw rowErr;
+            }
+          }
+        } else if (insertErr) {
+          throw insertErr;
+        } else {
+          createdCount += batch.length;
+        }
       }
 
-      if (selectedStage?.name) {
+      if (selectedStage?.name && createdCount > 0) {
         const contactIds = Array.from(new Set(toCreate.map((tUser) => tUser.contactId)));
         for (let i = 0; i < contactIds.length; i += 100) {
           await supabase
@@ -385,13 +506,27 @@ function ReportsPageInner() {
         }
       }
 
-      toast.success(
-        toCreate.length === 1
-          ? `Added ${toCreate[0].name} to Follow up`
-          : skippedCount > 0
-            ? `Added ${toCreate.length} leads to Follow up (${skippedCount} already open, skipped)`
-            : `Added ${toCreate.length} leads to Follow up`,
-      );
+      const totalSkipped = skippedCount + duplicateSkipped;
+      if (createdCount === 0 && totalSkipped > 0) {
+        toast.info(
+          `Skipped ${totalSkipped} ${totalSkipped === 1 ? "lead" : "leads"} — follow-up already open for this template`,
+        );
+      } else {
+        toast.success(
+          createdCount === 1 && totalSkipped === 0
+            ? `Added ${toCreate[0].name} to Follow up`
+            : totalSkipped > 0
+              ? `Added ${createdCount} leads to Follow up (${totalSkipped} already open, skipped)`
+              : `Added ${createdCount} leads to Follow up`,
+          {
+            action: {
+              label: "Open Follow up →",
+              onClick: () =>
+                router.push(`/follow-up?pipeline=${fuPipelineId}&view=callbacks`),
+            },
+          },
+        );
+      }
       setFollowUpUser(null);
       setBulkFollowUpUsers([]);
       setSelectedContactIds(new Set());
@@ -455,8 +590,11 @@ function ReportsPageInner() {
       if (tagFilter !== "all" && tagFilter !== "__none__" && !u.tags.includes(tagFilter)) {
         return false;
       }
-      if (followUpFilter === "not_created" && Boolean(u.followUpStage)) return false;
-      if (followUpFilter === "created" && !u.followUpStage) return false;
+      const hasTemplateFollowUp = Boolean(
+        u.followUpStage && u.followUpMatchesTemplate,
+      );
+      if (followUpFilter === "not_created" && hasTemplateFollowUp) return false;
+      if (followUpFilter === "created" && !hasTemplateFollowUp) return false;
       if (
         q &&
         !u.name.toLowerCase().includes(q) &&
@@ -564,28 +702,91 @@ function ReportsPageInner() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:shrink-0">
-          <select
-            aria-label="Template"
-            value={template || data?.selectedTemplate || ""}
-            onChange={(e) => {
-              const nextTpl = e.target.value;
-              setSelectedKey(null);
-              setTemplate(nextTpl);
-              setBroadcastId("");
-              void fetchReport(nextTpl, days, "");
-            }}
-            className="h-9 max-w-[220px] rounded-md border border-border bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-          >
-            {(data?.templates ?? []).length === 0 ? (
-              <option value="">No templates</option>
-            ) : (
-              data?.templates.map((tpl) => (
-                <option key={tpl} value={tpl}>
-                  Template: {tpl}
-                </option>
-              ))
+          <div ref={tplDropdownRef} className="relative">
+            <button
+              type="button"
+              aria-label="Template"
+              onClick={() => setTplDropdownOpen((o) => !o)}
+              className="inline-flex h-9 max-w-[240px] items-center justify-between gap-2 rounded-md border border-border bg-card px-3 text-sm text-foreground hover:bg-muted/40 focus:outline-none focus:ring-2 focus:ring-primary"
+            >
+              <span className="truncate">
+                {template || data?.selectedTemplate
+                  ? `Template: ${template || data?.selectedTemplate}`
+                  : "No templates"}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            </button>
+
+            {tplDropdownOpen && (
+              <div className="absolute right-0 z-50 mt-1.5 w-72 overflow-hidden rounded-lg border border-border bg-popover shadow-xl">
+                <div className="border-b border-border p-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={tplSearch}
+                      onChange={(e) => setTplSearch(e.target.value)}
+                      placeholder="Search templates…"
+                      autoFocus
+                      className="h-8 w-full rounded-md border border-border bg-background pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
+                </div>
+                <div
+                  className="max-h-60 overflow-y-auto py-1"
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    if (
+                      tplHasMore &&
+                      !tplLoadingMore &&
+                      el.scrollTop + el.clientHeight >= el.scrollHeight - 24
+                    ) {
+                      void loadMoreTemplates();
+                    }
+                  }}
+                >
+                  {tplOptions.length === 0 && !tplLoadingMore ? (
+                    <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                      No templates found
+                    </div>
+                  ) : (
+                    tplOptions.map((tpl) => {
+                      const active = tpl === (template || data?.selectedTemplate);
+                      return (
+                        <button
+                          key={tpl}
+                          type="button"
+                          onClick={() => {
+                            setTplDropdownOpen(false);
+                            setTplSearch("");
+                            setSelectedKey(null);
+                            setTemplate(tpl);
+                            setBroadcastId("");
+                            void fetchReport(tpl, days, "");
+                          }}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted",
+                            active
+                              ? "bg-primary/10 font-medium text-primary"
+                              : "text-popover-foreground",
+                          )}
+                        >
+                          <span className="truncate">{tpl}</span>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })
+                  )}
+                  {tplLoadingMore && (
+                    <div className="flex items-center justify-center gap-1.5 py-2 text-xs text-muted-foreground">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Loading more…
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
-          </select>
+          </div>
 
           <select
             aria-label="Broadcast"
@@ -660,6 +861,14 @@ function ReportsPageInner() {
             <Download className="h-4 w-4" />
             Export responses
           </button>
+
+          <Link
+            href="/follow-up?view=callbacks"
+            className="inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            Open Follow up
+            <ArrowRight className="h-3.5 w-3.5 text-primary" />
+          </Link>
         </div>
       </div>
 

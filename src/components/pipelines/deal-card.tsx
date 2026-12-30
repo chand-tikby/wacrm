@@ -60,7 +60,7 @@ export function DealCard({ deal, stage, highlighted, onEdit, isOverlay }: DealCa
         e.stopPropagation();
         onEdit(deal);
       }}
-      className={`group relative w-full cursor-pointer rounded-xl border pl-4 pr-3 py-3 text-left shadow-sm transition-all ${
+      className={`group relative w-full min-w-0 overflow-hidden cursor-pointer rounded-xl border pl-4 pr-3 py-3 text-left shadow-sm transition-all ${
         highlighted
           ? "border-2 border-primary bg-primary/15 ring-2 ring-primary ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(139,92,246,0.35)]"
           : isOverlay
@@ -75,8 +75,8 @@ export function DealCard({ deal, stage, highlighted, onEdit, isOverlay }: DealCa
         style={{ backgroundColor: stage?.color ?? "#94a3b8" }}
       />
 
-      <div className="flex items-start justify-between gap-2">
-        <h4 className="flex-1 text-sm font-semibold leading-snug text-foreground break-words">
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <h4 className="min-w-0 flex-1 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
           {deal.title}
         </h4>
         {highlighted && (

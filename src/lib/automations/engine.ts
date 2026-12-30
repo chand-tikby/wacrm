@@ -973,23 +973,155 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
       // created deals consistent with the one-currency-per-account
       // rule (issue #218). Fall back to USD if the row is somehow
       // missing the value (pre-021 forks).
-      const { data: acct } = await db
-        .from('accounts')
-        .select('default_currency')
-        .eq('id', args.automation.account_id)
-        .maybeSingle()
-      await db.from('deals').insert({
+      const [{ data: acct }, { data: lastMsgTpl }, { data: lastBr }] =
+        await Promise.all([
+          db
+            .from('accounts')
+            .select('default_currency')
+            .eq('id', args.automation.account_id)
+            .maybeSingle(),
+          args.context.conversation_id
+            ? db
+                .from('messages')
+                .select('template_name, created_at')
+                .eq('conversation_id', args.context.conversation_id)
+                .eq('sender_type', 'agent')
+                .eq('content_type', 'template')
+                .not('template_name', 'is', null)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          args.contactId
+            ? db
+                .from('broadcast_recipients')
+                .select('broadcast_id, sent_at, created_at, broadcasts!inner(account_id, template_name)')
+                .eq('contact_id', args.contactId)
+                .eq('broadcasts.account_id', args.automation.account_id)
+                .in('status', ['sent', 'delivered', 'read', 'replied'])
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+        ])
+
+      const msgTpl = (lastMsgTpl?.template_name as string | null) ?? null
+      const msgAt = (lastMsgTpl?.created_at as string | null) ?? ''
+      const brObj = lastBr?.broadcasts as unknown as {
+        template_name?: string | null
+      } | null
+      const brTpl = brObj?.template_name ?? null
+      const brAt =
+        (lastBr?.sent_at as string | null) ||
+        (lastBr?.created_at as string | null) ||
+        ''
+      const usedBroadcast = Boolean(brTpl && (!msgTpl || brAt >= msgAt))
+      const sourceTemplate = usedBroadcast ? brTpl : msgTpl
+      const sourceBroadcastId = usedBroadcast
+        ? ((lastBr?.broadcast_id as string | null) ?? null)
+        : null
+      const resolvedTitle = interpolate(cfg.title, args)
+
+      let existingDealId: string | null = null
+      if (args.contactId && sourceTemplate) {
+        const { data: byTpl, error: byTplErr } = await db
+          .from('deals')
+          .select('id')
+          .eq('account_id', args.automation.account_id)
+          .eq('contact_id', args.contactId)
+          .eq('source_template', sourceTemplate)
+          .eq('status', 'open')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (!byTplErr && byTpl?.id) {
+          existingDealId = byTpl.id as string
+        } else if (byTplErr) {
+          const { data: byTitle } = await db
+            .from('deals')
+            .select('id')
+            .eq('account_id', args.automation.account_id)
+            .eq('contact_id', args.contactId)
+            .eq('pipeline_id', cfg.pipeline_id)
+            .eq('status', 'open')
+            .ilike('title', `%(${sourceTemplate})%`)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+          existingDealId = (byTitle?.id as string | undefined) ?? null
+        }
+      }
+
+      const updateExisting = async (dealId: string) => {
+        const patch: Record<string, unknown> = {
+          pipeline_id: cfg.pipeline_id,
+          stage_id: cfg.stage_id,
+          has_new_response: true,
+        }
+        if (sourceTemplate) patch.source_template = sourceTemplate
+        if (sourceBroadcastId) patch.source_broadcast_id = sourceBroadcastId
+        const { error: upErr } = await db
+          .from('deals')
+          .update(patch)
+          .eq('id', dealId)
+        if (upErr && upErr.message?.includes('source_template')) {
+          delete patch.source_template
+          delete patch.source_broadcast_id
+          delete patch.has_new_response
+          await db.from('deals').update(patch).eq('id', dealId)
+        }
+      }
+
+      if (existingDealId) {
+        await updateExisting(existingDealId)
+        return 'deal updated'
+      }
+
+      const insertPayload: Record<string, unknown> = {
         // Tenancy + audit, same split as automation_logs above.
         account_id: args.automation.account_id,
         user_id: args.automation.user_id,
         pipeline_id: cfg.pipeline_id,
         stage_id: cfg.stage_id,
         contact_id: args.contactId,
-        title: interpolate(cfg.title, args),
+        title: resolvedTitle,
         value: cfg.value ?? 0,
         currency: acct?.default_currency ?? 'USD',
+        source_template: sourceTemplate,
+        source_broadcast_id: sourceBroadcastId,
         status: 'open',
-      })
+      }
+      let { error: insErr } = await db.from('deals').insert(insertPayload)
+      if (insErr && insErr.message?.includes('source_template')) {
+        delete insertPayload.source_template
+        delete insertPayload.source_broadcast_id
+        const retry = await db.from('deals').insert(insertPayload)
+        insErr = retry.error
+      }
+      if (
+        insErr &&
+        (insErr.code === '23505' ||
+          insErr.message?.includes('uniq_deals_open_contact_template') ||
+          insErr.message?.includes('duplicate key')) &&
+        args.contactId &&
+        sourceTemplate
+      ) {
+        const { data: raced } = await db
+          .from('deals')
+          .select('id')
+          .eq('account_id', args.automation.account_id)
+          .eq('contact_id', args.contactId)
+          .eq('source_template', sourceTemplate)
+          .eq('status', 'open')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (raced?.id) {
+          await updateExisting(raced.id as string)
+          return 'deal updated'
+        }
+      }
+      if (insErr) throw new Error(insErr.message)
       return 'deal created'
     }
 

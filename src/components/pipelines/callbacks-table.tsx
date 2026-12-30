@@ -76,6 +76,11 @@ export function CallbacksTable({
   const [pipelineFilter, setPipelineFilter] = useState<string>(
     selectedPipelineId || "all",
   );
+  const [stageFilter, setStageFilter] = useState<string>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>(initialAssigneeFilter);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [page, setPage] = useState<number>(0);
+  const [callLogPage, setCallLogPage] = useState<number>(0);
 
   useEffect(() => {
     if (selectedPipelineId) {
@@ -84,10 +89,6 @@ export function CallbacksTable({
       setPage(0);
     }
   }, [selectedPipelineId]);
-  const [stageFilter, setStageFilter] = useState<string>("all");
-  const [assigneeFilter, setAssigneeFilter] = useState<string>(initialAssigneeFilter);
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [page, setPage] = useState<number>(0);
   const [selectedDealIds, setSelectedDealIds] = useState<Set<string>>(new Set());
   const [bulkAssignTarget, setBulkAssignTarget] = useState<string>("split");
   const [bulkAssigning, setBulkAssigning] = useState(false);
@@ -228,6 +229,20 @@ export function CallbacksTable({
         log.author_name.toLowerCase().includes(q),
     );
   }, [todayCallLogs, searchQuery]);
+
+  const callLogTotalPages = Math.max(
+    1,
+    Math.ceil(filteredCallLogs.length / PAGE_SIZE),
+  );
+  const safeCallLogPage = Math.min(callLogPage, callLogTotalPages - 1);
+  const pagedCallLogs = useMemo(
+    () =>
+      filteredCallLogs.slice(
+        safeCallLogPage * PAGE_SIZE,
+        safeCallLogPage * PAGE_SIZE + PAGE_SIZE,
+      ),
+    [filteredCallLogs, safeCallLogPage],
+  );
 
   const uniqueCalledTodayCount = useMemo(() => {
     const set = new Set<string>();
@@ -401,7 +416,7 @@ export function CallbacksTable({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {filteredCallLogs.map((log) => {
+                {pagedCallLogs.map((log) => {
                   const chatHref = log.conversation_id
                     ? `/inbox?c=${log.conversation_id}`
                     : "/inbox";
@@ -485,6 +500,40 @@ export function CallbacksTable({
                 })}
               </tbody>
             </table>
+            {filteredCallLogs.length > PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                <span>
+                  Showing {safeCallLogPage * PAGE_SIZE + 1}–
+                  {Math.min((safeCallLogPage + 1) * PAGE_SIZE, filteredCallLogs.length)}{" "}
+                  of {filteredCallLogs.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safeCallLogPage === 0}
+                    onClick={() => setCallLogPage((p) => Math.max(0, p - 1))}
+                    className="h-7 border-border px-2.5 text-xs"
+                  >
+                    Previous
+                  </Button>
+                  <span className="px-2">
+                    Page {safeCallLogPage + 1} of {callLogTotalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safeCallLogPage >= callLogTotalPages - 1}
+                    onClick={() =>
+                      setCallLogPage((p) => Math.min(callLogTotalPages - 1, p + 1))
+                    }
+                    className="h-7 border-border px-2.5 text-xs"
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )
       ) : filtered.length === 0 ? (

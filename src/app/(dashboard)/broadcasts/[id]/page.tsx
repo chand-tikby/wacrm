@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllPages } from '@/lib/supabase/paged-query';
@@ -209,6 +210,19 @@ export default function BroadcastDetailPage() {
         ? recipients
         : recipients.filter((r) => r.status === statusFilter),
     [recipients, statusFilter],
+  );
+
+  const [page, setPage] = useState(0);
+  const PAGE_SIZE = 25;
+  const totalPages = Math.max(1, Math.ceil(filteredRecipients.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedRecipients = useMemo(
+    () =>
+      filteredRecipients.slice(
+        safePage * PAGE_SIZE,
+        safePage * PAGE_SIZE + PAGE_SIZE,
+      ),
+    [filteredRecipients, safePage],
   );
 
   function handleExport() {
@@ -495,13 +509,30 @@ export default function BroadcastDetailPage() {
           icon={<Eye className="h-4 w-4" />}
           color="bg-blue-500/10 text-blue-400"
         />
-        <StatCard
-          label={t('stats.replied')}
-          value={broadcast.replied_count}
-          total={broadcast.total_recipients}
-          icon={<MessageCircle className="h-4 w-4" />}
-          color="bg-indigo-500/10 text-indigo-400"
-        />
+        <Link
+          href={`/reports?template=${encodeURIComponent(broadcast.template_name)}&broadcast=${broadcast.id}`}
+          className="group block rounded-xl border border-indigo-500/30 bg-card p-4 transition-colors hover:border-indigo-400 hover:bg-indigo-500/5"
+        >
+          <div className="flex items-center justify-between">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">
+              <MessageCircle className="h-4 w-4" />
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {broadcast.total_recipients > 0
+                ? `${Math.round((broadcast.replied_count / broadcast.total_recipients) * 100)}%`
+                : '0%'}
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-bold text-foreground tabular-nums">
+            {broadcast.replied_count}
+          </p>
+          <div className="mt-0.5 flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">{t('stats.replied')}</span>
+            <span className="font-medium text-indigo-400 group-hover:underline">
+              View →
+            </span>
+          </div>
+        </Link>
         <StatCard
           label={t('stats.failed')}
           value={broadcast.failed_count}
@@ -512,6 +543,25 @@ export default function BroadcastDetailPage() {
       </div>
 
       <FunnelChart steps={funnelSteps} />
+
+      {broadcast.replied_count > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm">
+          <div className="flex items-center gap-2 text-foreground">
+            <MessageCircle className="h-4 w-4 text-primary" />
+            <span>
+              <strong>{broadcast.replied_count}</strong>{' '}
+              {broadcast.replied_count === 1 ? 'contact' : 'contacts'} replied to
+              this broadcast. See their button selections and create follow-ups.
+            </span>
+          </div>
+          <Link
+            href={`/reports?template=${encodeURIComponent(broadcast.template_name)}&broadcast=${broadcast.id}`}
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+          >
+            View Responses &amp; Create Follow-up →
+          </Link>
+        </div>
+      )}
 
       {/* Recipients Table */}
       <div className="rounded-xl border border-border bg-card">
@@ -540,7 +590,10 @@ export default function BroadcastDetailPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent className="border-border bg-popover">
                 <DropdownMenuItem
-                  onClick={() => setStatusFilter('all')}
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setPage(0);
+                  }}
                   className={
                     statusFilter === 'all' ? 'text-primary' : 'text-popover-foreground'
                   }
@@ -550,7 +603,10 @@ export default function BroadcastDetailPage() {
                 {RECIPIENT_STATUSES.map((s) => (
                   <DropdownMenuItem
                     key={s}
-                    onClick={() => setStatusFilter(s)}
+                    onClick={() => {
+                      setStatusFilter(s);
+                      setPage(0);
+                    }}
                     className={
                       statusFilter === s
                         ? 'text-primary'
@@ -599,7 +655,7 @@ export default function BroadcastDetailPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredRecipients.map((recipient) => {
+                {pagedRecipients.map((recipient) => {
                   const rStatus = getRecipientStatus(recipient.status);
                   return (
                     <TableRow key={recipient.id} className="border-border">
@@ -639,6 +695,38 @@ export default function BroadcastDetailPage() {
                 })}
               </TableBody>
             </Table>
+            {filteredRecipients.length > PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                <span>
+                  Showing {safePage * PAGE_SIZE + 1}–
+                  {Math.min((safePage + 1) * PAGE_SIZE, filteredRecipients.length)} of{' '}
+                  {filteredRecipients.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safePage === 0}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    className="h-7 border-border px-2.5 text-xs"
+                  >
+                    Previous
+                  </Button>
+                  <span className="px-2">
+                    Page {safePage + 1} of {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safePage >= totalPages - 1}
+                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                    className="h-7 border-border px-2.5 text-xs"
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

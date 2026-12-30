@@ -1068,8 +1068,9 @@ async function advanceFromNodeKey(
           resolvedAssignedTo = brObj?.audience_filter?.assignedTo || null;
         }
 
-        if (existingDealId) {
+        const buildDealPatch = () => {
           const patch: Record<string, unknown> = {
+            pipeline_id: cfg.pipeline_id,
             stage_id: cfg.stage_id,
             has_new_response: true,
           };
@@ -1082,10 +1083,15 @@ async function advanceFromNodeKey(
           if (resolvedSourceBroadcastId) {
             patch.source_broadcast_id = resolvedSourceBroadcastId;
           }
+          return patch;
+        };
+
+        const updateDealById = async (dealId: string) => {
+          const patch = buildDealPatch();
           let { error: updateErr } = await db
             .from("deals")
             .update(patch)
-            .eq("id", existingDealId);
+            .eq("id", dealId);
           if (updateErr && updateErr.message?.includes("source_template")) {
             delete patch.source_template;
             delete patch.source_broadcast_id;
@@ -1093,10 +1099,14 @@ async function advanceFromNodeKey(
             const retry = await db
               .from("deals")
               .update(patch)
-              .eq("id", existingDealId);
+              .eq("id", dealId);
             updateErr = retry.error;
           }
           if (updateErr) throw new Error(updateErr.message);
+        };
+
+        if (existingDealId) {
+          await updateDealById(existingDealId);
         } else {
           const insertPayload: Record<string, unknown> = {
             account_id: run.account_id,
@@ -1120,6 +1130,28 @@ async function advanceFromNodeKey(
             delete insertPayload.source_broadcast_id;
             const retry = await db.from("deals").insert(insertPayload);
             insertErr = retry.error;
+          }
+          if (
+            insertErr &&
+            (insertErr.code === "23505" ||
+              insertErr.message?.includes("uniq_deals_open_contact_template") ||
+              insertErr.message?.includes("duplicate key")) &&
+            sourceTemplate
+          ) {
+            const { data: raced } = await db
+              .from("deals")
+              .select("id")
+              .eq("account_id", run.account_id)
+              .eq("contact_id", run.contact_id)
+              .eq("source_template", sourceTemplate)
+              .eq("status", "open")
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (raced?.id) {
+              await updateDealById(raced.id as string);
+              insertErr = null;
+            }
           }
           if (insertErr) throw new Error(insertErr.message);
         }

@@ -98,6 +98,7 @@ export function fetchStageContactIds(
           db
             .from('deals')
             .select('contact_id')
+            .eq('status', 'open')
             .not('contact_id', 'is', null)
             .order('id')
             .range(from, to),
