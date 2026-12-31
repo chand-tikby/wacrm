@@ -210,6 +210,24 @@ export async function GET(request: Request) {
       if (name) templateSet.add(name)
     }
     const allTemplates = Array.from(templateSet).sort()
+    const sentByTemplate = new Map<string, number>()
+    for (const row of broadcastNameRows ?? []) {
+      const name = row.template_name as string | null
+      if (!name || !templateSet.has(name)) continue
+      if (sinceIso && (row.created_at as string) < sinceIso) continue
+      sentByTemplate.set(
+        name,
+        (sentByTemplate.get(name) ?? 0) + Number(row.sent_count ?? 0),
+      )
+    }
+    let topSentTpl: string | null = null
+    let topSentCount = 0
+    for (const [name, count] of sentByTemplate.entries()) {
+      if (count > topSentCount) {
+        topSentCount = count
+        topSentTpl = name
+      }
+    }
     const recentBroadcastTpl =
       (broadcastNameRows ?? []).find(
         (r) => typeof r.template_name === 'string' && templateSet.has(r.template_name),
@@ -218,7 +236,7 @@ export async function GET(request: Request) {
     const selectedTemplate =
       templateParam && templateSet.has(templateParam)
         ? templateParam
-        : recentBroadcastTpl || allTemplates[0] || ''
+        : topSentTpl || recentBroadcastTpl || allTemplates[0] || ''
 
     const initialTemplates = allTemplates.slice(0, 10)
     if (selectedTemplate && !initialTemplates.includes(selectedTemplate)) {

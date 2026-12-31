@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
@@ -128,6 +129,7 @@ interface MessageThreadProps {
    */
   contactPanelOpen?: boolean;
   onToggleContactPanel?: () => void;
+  backToFollowUpHref?: string | null;
 }
 
 function formatDateSeparator(dateStr: string, t: ReturnType<typeof useTranslations>, locale: string): string {
@@ -187,6 +189,7 @@ export function MessageThread({
   onRefresh,
   contactPanelOpen,
   onToggleContactPanel,
+  backToFollowUpHref,
 }: MessageThreadProps) {
   const t = useTranslations("Inbox.messageThread");
   const locale = useLocale();
@@ -1050,6 +1053,15 @@ export function MessageThread({
         </div>
 
         <div className="flex items-center gap-2">
+          {backToFollowUpHref && (
+            <Link
+              href={backToFollowUpHref}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-primary" />
+              Back to Follow up
+            </Link>
+          )}
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Deal, Pipeline, PipelineStage } from "@/types";
-import { Calendar, MessageSquare, Pencil, Phone, Search } from "lucide-react";
+import { Calendar, Download, MessageSquare, Pencil, Phone, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
@@ -250,6 +250,84 @@ export function CallbacksTable({
     return set.size;
   }, [filteredCallLogs]);
 
+  const handleExportCsv = () => {
+    if (!canEditSettings) return;
+    const escapeCell = (v: string) =>
+      /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+    const download = (filename: string, headers: string[], rows: string[][]) => {
+      const csv = [
+        headers.map(escapeCell).join(","),
+        ...rows.map((r) => r.map((c) => escapeCell(c ?? "")).join(",")),
+      ].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    if (filter === "called_today") {
+      const rows = filteredCallLogs.map((log) => {
+        const linkedDeal = log.deal_id
+          ? deals.find((d) => d.id === log.deal_id) ?? null
+          : null;
+        const linkedStage = linkedDeal
+          ? stageById.get(linkedDeal.stage_id) ?? null
+          : null;
+        const linkedPipeline = linkedDeal
+          ? pipelineById.get(linkedDeal.pipeline_id) ?? null
+          : null;
+        const cardLabel = linkedDeal
+          ? `${linkedDeal.title}${linkedPipeline || linkedStage ? ` (${[linkedPipeline?.name, linkedStage?.name].filter(Boolean).join(" · ")})` : ""}`
+          : "";
+        const timeStr = new Date(log.created_at).toLocaleTimeString(
+          undefined,
+          { hour: "2-digit", minute: "2-digit" },
+        );
+        return [
+          log.contact_name,
+          log.contact_phone,
+          cardLabel,
+          log.note_text,
+          log.author_name,
+          timeStr,
+        ];
+      });
+      download(
+        `follow-up-calls-${activeCallDate}.csv`,
+        ["Contact", "Phone", "Follow-up Card", "What was discussed", "Logged by", "Time"],
+        rows,
+      );
+      return;
+    }
+
+    const rows = filtered.map((deal) => {
+      const stage = stageById.get(deal.stage_id);
+      const pipeline = pipelineById.get(deal.pipeline_id);
+      const contactLabel = deal.contact?.name || deal.contact?.phone || deal.title;
+      const phone = deal.contact?.phone ?? "";
+      const assigneeName = deal.assignee?.full_name ?? "Unassigned";
+      const dateStr = deal.expected_close_date?.slice(0, 10) ?? "";
+      return [
+        contactLabel,
+        phone,
+        pipeline?.name ?? "",
+        stage?.name ?? "",
+        deal.title,
+        deal.notes ?? "",
+        assigneeName,
+        dateStr,
+      ];
+    });
+    download(
+      `follow-up-${filter}-${todayStr}.csv`,
+      ["Contact", "Phone", "Follow up", "Stage", "Card Title", "Booked Slot / Notes", "Assigned To", "Callback Date"],
+      rows,
+    );
+  };
+
   const pills: Array<{ id: CallbackFilter; label: string; count: number }> = [
     { id: "all", label: "All Open", count: counts.all },
     { id: "today", label: "Due Today", count: counts.today },
@@ -357,27 +435,22 @@ export function CallbacksTable({
               </SelectContent>
             </Select>
           )}
-          {pipelines.length > 1 && (
-            <Select
-              value={pipelineFilter}
-              onValueChange={(v) => {
-                setPipelineFilter(v ?? "all");
-                setStageFilter("all");
-                setPage(0);
-              }}
+          {canEditSettings && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleExportCsv}
+              disabled={
+                filter === "called_today"
+                  ? filteredCallLogs.length === 0
+                  : filtered.length === 0
+              }
+              className="h-8 border-border bg-card px-2.5 text-xs text-foreground hover:bg-muted"
             >
-              <SelectTrigger className="h-8 w-48 bg-card text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Follow ups</SelectItem>
-                {pipelines.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <Download className="mr-1.5 h-3.5 w-3.5" />
+              Export CSV
+            </Button>
           )}
         </div>
       </div>
@@ -418,8 +491,8 @@ export function CallbacksTable({
               <tbody className="divide-y divide-border/60">
                 {pagedCallLogs.map((log) => {
                   const chatHref = log.conversation_id
-                    ? `/inbox?c=${log.conversation_id}`
-                    : "/inbox";
+                    ? `/inbox?c=${log.conversation_id}${log.deal_id ? `&deal=${log.deal_id}` : ""}&from=follow-up`
+                    : "/inbox?from=follow-up";
                   const timeStr = new Date(log.created_at).toLocaleTimeString(
                     undefined,
                     { hour: "2-digit", minute: "2-digit" },
@@ -655,8 +728,8 @@ export function CallbacksTable({
                 const isToday = dateStr === todayStr;
                 const isOverdue = Boolean(dateStr && dateStr < todayStr);
                 const chatHref = deal.conversation_id
-                  ? `/inbox?c=${deal.conversation_id}`
-                  : "/inbox";
+                  ? `/inbox?c=${deal.conversation_id}&deal=${deal.id}&from=follow-up`
+                  : `/inbox?deal=${deal.id}&from=follow-up`;
 
                 return (
                   <tr key={deal.id} className="hover:bg-muted/30">

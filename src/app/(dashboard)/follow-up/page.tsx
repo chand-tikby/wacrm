@@ -106,6 +106,7 @@ function PipelinesPageInner() {
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [defaultStageId, setDefaultStageId] = useState<string>("");
   const [viewMode, setViewMode] = useState<"board" | "callbacks">(initialView);
+  const [callbacksShowAll, setCallbacksShowAll] = useState(!initialPipelineParam);
   const [allDeals, setAllDeals] = useState<Deal[]>([]);
   const [allStages, setAllStages] = useState<PipelineStage[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMemberOption[]>([]);
@@ -494,7 +495,9 @@ function PipelinesPageInner() {
             >
               <GitBranch className="h-4 w-4 text-primary" />
               <span className="font-semibold">
-                {selectedPipeline?.name ?? t("selectPipeline")}
+                {viewMode === "callbacks" && callbacksShowAll && pipelines.length > 1
+                  ? "All Follow ups"
+                  : selectedPipeline?.name ?? t("selectPipeline")}
               </span>
               <ChevronDown className="h-4 w-4 text-muted-foreground" />
             </DropdownMenuTrigger>
@@ -507,11 +510,26 @@ function PipelinesPageInner() {
                   {t("noPipelinesYet")}
                 </DropdownMenuItem>
               )}
+              {viewMode === "callbacks" && pipelines.length > 1 && (
+                <DropdownMenuItem
+                  onClick={() => setCallbacksShowAll(true)}
+                  className={
+                    callbacksShowAll ? "text-primary" : "text-popover-foreground"
+                  }
+                >
+                  <GitBranch className="mr-2 h-3.5 w-3.5" />
+                  All Follow ups
+                </DropdownMenuItem>
+              )}
               {pipelines.map((p) => (
                 <DropdownMenuItem
                   key={p.id}
-                  onClick={() => setSelectedPipelineId(p.id)}
+                  onClick={() => {
+                    setSelectedPipelineId(p.id);
+                    setCallbacksShowAll(false);
+                  }}
                   className={
+                    !(viewMode === "callbacks" && callbacksShowAll) &&
                     p.id === selectedPipelineId
                       ? "text-primary"
                       : "text-popover-foreground"
@@ -609,7 +627,18 @@ function PipelinesPageInner() {
         </div>
       ) : (
         <>
-          <PipelineAnalytics stages={stages} deals={deals} />
+          <PipelineAnalytics
+            stages={
+              viewMode === "callbacks" && callbacksShowAll && allStages.length > 0
+                ? allStages
+                : stages
+            }
+            deals={
+              viewMode === "callbacks" && callbacksShowAll
+                ? allDeals
+                : deals
+            }
+          />
           {viewMode === "board" ? (
             <PipelineBoard
               stages={stages}
@@ -630,7 +659,9 @@ function PipelinesPageInner() {
               onCallLogDateChange={setCallLogDate}
               initialFilter={initialFilter}
               initialAssigneeFilter={initialAssigneeFilter}
-              selectedPipelineId={selectedPipelineId}
+              selectedPipelineId={
+                callbacksShowAll && pipelines.length > 1 ? "all" : selectedPipelineId
+              }
               onEditDeal={handleEditDeal}
               onBulkAssign={async (dealIds, assigneeIds) => {
                 if (dealIds.length === 0) return;

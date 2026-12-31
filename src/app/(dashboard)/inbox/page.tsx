@@ -57,6 +57,9 @@ function InboxPageInner() {
    * automatically instead of showing the empty center panel.
    */
   const deepLinkConvId = searchParams.get("c");
+  const deepLinkDealId = searchParams.get("deal");
+  const fromFollowUp =
+    searchParams.get("from") === "follow-up" || Boolean(deepLinkDealId);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversation, setActiveConversation] =
@@ -694,6 +697,9 @@ function InboxPageInner() {
             onRefresh={handleManualRefresh}
             contactPanelOpen={contactPanelOpen}
             onToggleContactPanel={handleToggleContactPanel}
+            backToFollowUpHref={
+              fromFollowUp ? "/follow-up?view=callbacks" : null
+            }
           />
         </div>
 
@@ -703,7 +709,10 @@ function InboxPageInner() {
             toggle — which is itself desktop-only — never affects it. */}
         {contactPanelOpen && panelFits && (
           <div className="hidden lg:block">
-            <ContactSidebar contact={activeContact} />
+            <ContactSidebar
+              contact={activeContact}
+              highlightedDealId={deepLinkDealId}
+            />
           </div>
         )}
       </div>

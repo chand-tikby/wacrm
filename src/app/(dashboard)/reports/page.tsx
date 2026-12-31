@@ -406,6 +406,12 @@ function ReportsPageInner() {
           ? [followUpUser]
           : [];
     if (targets.length === 0 || !accountId || !user?.id || !fuPipelineId || !fuStageId) return;
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    if (fuDueDate && fuDueDate < todayIso) {
+      toast.error("Callback date cannot be in the past.");
+      return;
+    }
     setSavingFu(true);
     try {
       const selectedPipe = pipelines.find((p) => p.id === fuPipelineId);
@@ -623,52 +629,34 @@ function ReportsPageInner() {
     [filteredUsers, selectedContactIds],
   );
 
-  const handleExportFull = () => {
-    if (!data) return;
-    const rows: string[][] = [];
-    for (const step of data.steps) {
-      for (const card of step.cards) {
-        for (const u of card.users) {
-          rows.push([
-            data.selectedTemplate,
-            `Step ${step.stepNumber}`,
-            card.label,
-            u.name,
-            u.phone,
-            u.automationCompleted ? "Completed" : "Pending",
-            u.followUpChoice ?? "",
-            formatClickedAt(u.clickedAt),
-            u.tags.join("; "),
-          ]);
-        }
-      }
+  const formatFollowUpCsv = (u: ResponseReportUser) => {
+    if (u.followUpStage && u.followUpMatchesTemplate) {
+      return `${u.followUpPipeline ? `${u.followUpPipeline} · ` : ""}${u.followUpStage}`;
     }
-    downloadCsv(
-      `response-report-${data.selectedTemplate || "all"}-${days}d.csv`,
-      [
-        "Template",
-        "Step",
-        "Response",
-        "Name",
-        "Phone",
-        "Automation Status",
-        "Follow-up Choice",
-        "Clicked At",
-        "Tags",
-      ],
-      rows,
-    );
+    if (u.followUpStage) {
+      return `Other: ${u.followUpTitle || u.followUpStage} (Not created for this template)`;
+    }
+    return "Not created";
+  };
+
+  const formatAutomationCsv = (u: ResponseReportUser) => {
+    if (u.automationCompleted) {
+      return u.inProgress ? "Completed (In progress)" : "Completed";
+    }
+    return u.inProgress ? "In progress" : "Pending";
   };
 
   const handleExportSelected = () => {
-    if (!activeEntry || !data) return;
+    if (!activeEntry || !data || !canEditSettings) return;
     const rows = filteredUsers.map((u: ResponseReportUser) => [
       u.name,
       u.phone,
-      u.automationCompleted ? "Completed" : "Pending",
-      u.followUpChoice ?? "",
+      formatAutomationCsv(u),
+      u.lastSelection || u.followUpChoice || "",
       formatClickedAt(u.clickedAt),
       u.tags.join("; "),
+      formatFollowUpCsv(u),
+      u.followUpAssignedToName ?? "",
     ]);
     const safeLabel = activeEntry.card.label
       .toLowerCase()
@@ -680,18 +668,20 @@ function ReportsPageInner() {
         "Name",
         "Phone",
         "Automation Status",
-        "Follow-up Choice",
+        "Selection",
         "Clicked At",
         "Tags",
+        "Follow up",
+        "Assigned To",
       ],
       rows,
     );
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 sm:p-6">
+    <div className="flex w-full flex-col gap-6">
       {/* Header + Filters */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-foreground">
             Template responses
@@ -701,7 +691,7 @@ function ReportsPageInner() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <div ref={tplDropdownRef} className="relative">
             <button
               type="button"
@@ -851,24 +841,6 @@ function ReportsPageInner() {
           >
             <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
           </button>
-
-          <button
-            type="button"
-            onClick={handleExportFull}
-            disabled={!data || data.steps.length === 0}
-            className="inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-2 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Download className="h-4 w-4" />
-            Export responses
-          </button>
-
-          <Link
-            href="/follow-up?view=callbacks"
-            className="inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-          >
-            Open Follow up
-            <ArrowRight className="h-3.5 w-3.5 text-primary" />
-          </Link>
         </div>
       </div>
 
@@ -1120,14 +1092,16 @@ function ReportsPageInner() {
                     <option value="created">Follow up created</option>
                   </select>
 
-                  <button
-                    type="button"
-                    onClick={handleExportSelected}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download this list (CSV)
-                  </button>
+                  {canEditSettings && (
+                    <button
+                      type="button"
+                      onClick={handleExportSelected}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download this list (CSV)
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1627,6 +1601,10 @@ function ReportsPageInner() {
                 <Label className="text-xs text-muted-foreground">Callback Date</Label>
                 <Input
                   type="date"
+                  min={(() => {
+                    const n = new Date();
+                    return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+                  })()}
                   value={fuDueDate}
                   onChange={(e) => setFuDueDate(e.target.value)}
                   className="mt-1 h-9 bg-muted text-xs"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { canSendMessages } from "@/lib/auth/roles";
@@ -40,9 +40,10 @@ import { addContactTag, deleteContactTag } from "@/lib/contacts/tag-api";
 
 interface ContactSidebarProps {
   contact: Contact | null;
+  highlightedDealId?: string | null;
 }
 
-export function ContactSidebar({ contact }: ContactSidebarProps) {
+export function ContactSidebar({ contact, highlightedDealId }: ContactSidebarProps) {
   const tSidebar = useTranslations("Inbox.sidebar");
   const dateLocale = getDateLocale(useLocale());
   const tThread = useTranslations("Inbox.messageThread");
@@ -57,6 +58,18 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const [allStages, setAllStages] = useState<PipelineStage[]>([]);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [dealFormOpen, setDealFormOpen] = useState(false);
+  const highlightedDealRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!highlightedDealId || deals.length === 0 || !highlightedDealRef.current) {
+      return;
+    }
+    const el = highlightedDealRef.current;
+    const timer = window.setTimeout(() => {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [highlightedDealId, deals]);
   const [notes, setNotes] = useState<ContactNote[]>([]);
   const [tags, setTags] = useState<(Tag & { contact_tag_id: string })[]>([]);
   const [allTags, setAllTags] = useState<Tag[]>([]);
@@ -333,9 +346,13 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
               ) : (
                 deals.map((deal) => {
                   const editable = canEditDeal(deal);
+                  const isHighlighted = Boolean(
+                    highlightedDealId && deal.id === highlightedDealId,
+                  );
                   return (
                   <button
                     key={deal.id}
+                    ref={isHighlighted ? highlightedDealRef : undefined}
                     type="button"
                     disabled={!editable}
                     onClick={() => {
@@ -343,7 +360,11 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                       setEditingDeal(deal);
                       setDealFormOpen(true);
                     }}
-                    className={`group w-full rounded-lg bg-muted px-3 py-2 text-left transition-colors ${
+                    className={`group w-full rounded-lg px-3 py-2 text-left transition-colors ${
+                      isHighlighted
+                        ? "border-2 border-primary bg-primary/15 ring-1 ring-primary"
+                        : "bg-muted"
+                    } ${
                       editable
                         ? "cursor-pointer hover:bg-muted/80 hover:ring-1 hover:ring-primary/40"
                         : "cursor-default opacity-80"
@@ -353,9 +374,16 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                       <p className="min-w-0 flex-1 text-sm font-medium text-foreground [overflow-wrap:anywhere]">
                         {deal.title}
                       </p>
-                      {editable && (
-                        <Pencil className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-                      )}
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isHighlighted && (
+                          <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                            Selected
+                          </span>
+                        )}
+                        {editable && (
+                          <Pencil className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                        )}
+                      </div>
                     </div>
                     {deal.notes && (
                       <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">

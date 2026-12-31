@@ -267,9 +267,24 @@ export function DealForm({
     };
   }, [open, contactId, supabase]);
 
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const originalCloseDate = deal?.expected_close_date
+    ? deal.expected_close_date.slice(0, 10)
+    : "";
+  const isPastCloseDate = Boolean(
+    expectedCloseDate &&
+      expectedCloseDate < todayIso &&
+      (!deal || expectedCloseDate !== originalCloseDate),
+  );
+
   async function handleSave() {
     if (!title.trim() || !contactId || !stageId) {
       toast.error(t("toastRequired"));
+      return;
+    }
+    if (isPastCloseDate) {
+      toast.error("Expected close date cannot be in the past.");
       return;
     }
     setSaving(true);
@@ -464,10 +479,16 @@ export function DealForm({
               <Label className="text-muted-foreground">{t("expectedCloseDate")}</Label>
               <Input
                 type="date"
+                min={todayIso}
                 value={expectedCloseDate}
                 onChange={(e) => setExpectedCloseDate(e.target.value)}
                 className="border-border bg-muted text-foreground"
               />
+              {isPastCloseDate && (
+                <p className="text-xs text-red-400">
+                  Expected close date cannot be in the past.
+                </p>
+              )}
             </div>
 
             <div className="grid gap-2">
